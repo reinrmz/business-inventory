@@ -9,6 +9,8 @@ export function ExportButton() {
   const to = searchParams.get("to");
   if (from) params.set("from", from);
   if (to) params.set("to", to);
+  const payment = searchParams.get("payment");
+  if (payment) params.set("payment", payment);
 
   return (
     <a

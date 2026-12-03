@@ -779,7 +779,27 @@ duplicate scan; currency change relabels past amounts without conversion
    replay + concurrent replay, race never over-returns, tenant / foreign
    line / over-return / opening refusals), browser flow, DB reconcile
    (counters = Σ events; restocked ⇔ one adjustment of equal delta).
-6. Payment methods + receivables, then overdue alert.
+6. ~~Payment methods + receivables, then overdue alert.~~ done
+   2026-12-03. `src/lib/payments.ts`: `getReceivables` (the ONE source
+   for dashboard panel, header badge, Sales Unpaid/Overdue filter and
+   CSV), `getCollectedByMethod` (paid sales' current value by method ID,
+   archived included, "Unknown (legacy)" bucket), `markSalePaidForBusiness`
+   (transaction, once, active owned method, refuses when nothing owed),
+   method add/rename/archive/restore (active names unique ignoring case,
+   ≥1 active, demo cap 20). Pure rules in `sale-math.ts`:
+   `saleOutstanding`, `isOverdue` (tested incl. Manila-midnight flip).
+   Sale form: Paid now (method select) / Pay later (customer required);
+   server validates both, refuses a ₱0 receivable. Inline customer edit
+   refuses clearing an unpaid sale's customer. Settings: Payment methods
+   section + "Receivable overdue after (days)" (`ar_overdue_days`,
+   default 90). Sales list Status cell shows Paid · method / Unpaid ·
+   amount / Overdue · amount · age + Mark paid; `?payment=unpaid|overdue`
+   survives pagination and is forwarded to CSV (new Payment, Paid at,
+   Outstanding, Overdue columns). Dashboard "Cash & receivables" panel
+   (business-wide, ignores product filter); header Sales link badge.
+   Verified: 30 server checks, browser flow (settings, paid/receivable
+   sales, customer guard, overdue badge/filter/CSV, mark paid), reconcile
+   revenue = collected + receivables.
 7. Uncosted-sales review screen + dashboard warning.
 8. Near-duplicate detection.
 9. Demo seed showcasing every feature; Turso rollout per the steps above.

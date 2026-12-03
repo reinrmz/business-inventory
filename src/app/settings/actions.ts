@@ -3,8 +3,14 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireBusinessContext, hashPassword, verifyPassword } from "@/lib/auth";
-import { SUPPORTED_CURRENCIES } from "@/lib/settings";
+import { DEFAULT_AR_OVERDUE_DAYS, SUPPORTED_CURRENCIES } from "@/lib/settings";
 import { isValidTimeZone } from "@/lib/timezone";
+import {
+  addPaymentMethod,
+  PaymentError,
+  renamePaymentMethod,
+  setPaymentMethodActive,
+} from "@/lib/payments";
 
 export type SettingsResult = { error?: string; ok?: boolean };
 
@@ -16,6 +22,7 @@ export async function saveSettings(formData: FormData): Promise<SettingsResult> 
   const goalMaxRaw = String(formData.get("reinvestmentGoalMax") ?? "").trim();
   const lowStockRaw = String(formData.get("lowStockThreshold") ?? "").trim();
   const expiryDaysRaw = String(formData.get("expirySoonDays") ?? "").trim();
+  const overdueDaysRaw = String(formData.get("arOverdueDays") ?? "").trim();
 
   if (!SUPPORTED_CURRENCIES.includes(currency)) {
     return { error: "Please choose a valid currency." };
@@ -30,6 +37,10 @@ export async function saveSettings(formData: FormData): Promise<SettingsResult> 
   const goalMax = goalMaxRaw === "" ? 0 : Number(goalMaxRaw);
   const lowStock = lowStockRaw === "" ? 3 : Number(lowStockRaw);
   const expiryDays = expiryDaysRaw === "" ? 7 : Number(expiryDaysRaw);
+  const overdueDays = overdueDaysRaw === "" ? DEFAULT_AR_OVERDUE_DAYS : Number(overdueDaysRaw);
+  if (!Number.isSafeInteger(overdueDays) || overdueDays < 1) {
+    return { error: "Overdue after must be a whole number of days, 1 or more." };
+  }
 
   if ([goalMin, goalMax, lowStock, expiryDays].some((n) => !Number.isFinite(n) || n < 0)) {
     return { error: "Numeric values must be zero or greater." };
@@ -68,6 +79,11 @@ export async function saveSettings(formData: FormData): Promise<SettingsResult> 
       update: { value: String(expiryDays) },
     }),
     prisma.setting.upsert({
+      where: { businessId_key: { businessId, key: "ar_overdue_days" } },
+      create: { businessId, key: "ar_overdue_days", value: String(overdueDays) },
+      update: { value: String(overdueDays) },
+    }),
+    prisma.setting.upsert({
       where: { businessId_key: { businessId, key: "timezone" } },
       create: { businessId, key: "timezone", value: timezone },
       update: { value: timezone },
@@ -79,6 +95,32 @@ export async function saveSettings(formData: FormData): Promise<SettingsResult> 
   revalidatePath("/sales");
   revalidatePath("/");
   return { ok: true };
+}
+
+async function runMethodAction(fn: (businessId: number) => Promise<void>): Promise<SettingsResult> {
+  const { businessId } = await requireBusinessContext();
+  try {
+    await fn(businessId);
+  } catch (e) {
+    if (e instanceof PaymentError) return { error: e.message };
+    throw e;
+  }
+  revalidatePath("/settings");
+  revalidatePath("/sales");
+  revalidatePath("/");
+  return { ok: true };
+}
+
+export async function addMethod(name: string): Promise<SettingsResult> {
+  return runMethodAction((businessId) => addPaymentMethod(businessId, name));
+}
+
+export async function renameMethod(methodId: number, name: string): Promise<SettingsResult> {
+  return runMethodAction((businessId) => renamePaymentMethod(businessId, methodId, name));
+}
+
+export async function setMethodActive(methodId: number, active: boolean): Promise<SettingsResult> {
+  return runMethodAction((businessId) => setPaymentMethodActive(businessId, methodId, active));
 }
 
 export async function changePassword(formData: FormData): Promise<SettingsResult> {

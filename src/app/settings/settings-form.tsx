@@ -20,6 +20,7 @@ export function SettingsForm({
     reinvestmentGoalMax: number;
     lowStockThreshold: number;
     expirySoonDays: number;
+    arOverdueDays: number;
     timezone: string;
   };
   timezones: string[];
@@ -89,6 +90,12 @@ export function SettingsForm({
           hint="Flag stock expiring within this many days (default 7)."
         >
           <NumberInput name="expirySoonDays" defaultValue={initial.expirySoonDays} min={0} />
+        </Field>
+        <Field
+          label="Receivable overdue after (days)"
+          hint="An unpaid sale counts as overdue once it is this many days old, counted from the sale date (default 90)."
+        >
+          <NumberInput name="arOverdueDays" defaultValue={initial.arOverdueDays} min={1} />
         </Field>
       </div>
 

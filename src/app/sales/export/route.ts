@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { requireBusinessContext } from "@/lib/auth";
-import { getBusinessTimezone } from "@/lib/settings";
+import { getSettings } from "@/lib/settings";
+import { getReceivables, parsePaymentFilter } from "@/lib/payments";
 import { dayRangeFilter, formatDateTimeForCsv } from "@/lib/timezone";
 import {
   describeDiscount,
@@ -23,21 +24,31 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const from = searchParams.get("from") ?? undefined;
   const to = searchParams.get("to") ?? undefined;
+  const payment = parsePaymentFilter(searchParams.get("payment"));
 
   // Same business-timezone day range as the Sales page, so the file always
   // matches what the owner was looking at.
-  const timeZone = await getBusinessTimezone(businessId);
+  const settings = await getSettings(businessId);
+  const timeZone = settings.timezone;
   const soldAtFilter = dayRangeFilter(from, to, timeZone);
+
+  // Same shared receivables helper (and overdue rule) as the Sales page.
+  const receivables = await getReceivables(businessId, timeZone, settings.arOverdueDays);
+  const receivableById = new Map(receivables.map((r) => [r.saleId, r]));
+  const filteredIds = payment
+    ? receivables.filter((r) => payment === "unpaid" || r.overdue).map((r) => r.saleId)
+    : undefined;
 
   const where = {
     businessId,
     ...(soldAtFilter.gte || soldAtFilter.lt ? { soldAt: soldAtFilter } : {}),
+    ...(filteredIds ? { id: { in: filteredIds } } : {}),
   };
 
   const sales = await prisma.sale.findMany({
     where,
     orderBy: { soldAt: "desc" },
-    include: { items: { include: { variant: { include: { product: true } } } } },
+    include: { paymentMethod: true, items: { include: { variant: { include: { product: true } } } } },
   });
 
   const rows = [
@@ -51,12 +62,17 @@ export async function GET(request: Request) {
       "Returned",
       "Net",
       "Status",
+      "Payment",
+      `Paid at (${timeZone})`,
+      "Outstanding",
+      "Overdue",
       "Note",
     ].join(","),
     ...sales.map((s) => {
       const gross = saleGrossTotal(s.items);
       const returned = s.items.reduce((sum, i) => sum + i.voidedAmount, 0);
       const net = s.items.reduce((sum, i) => sum + lineCurrentRevenue(i), 0);
+      const owed = receivableById.get(s.id);
       return [
         csvEscape(formatDateTimeForCsv(s.soldAt, timeZone)),
         csvEscape(s.customer ?? ""),
@@ -75,13 +91,17 @@ export async function GET(request: Request) {
         csvEscape(returned),
         csvEscape(net),
         csvEscape(SALE_STATUS_LABEL[saleStatus(s.items)]),
+        csvEscape(s.paidAt ? (s.paymentMethod?.name ?? "Paid (method unknown)") : "Unpaid"),
+        csvEscape(s.paidAt ? formatDateTimeForCsv(s.paidAt, timeZone) : ""),
+        csvEscape(owed?.outstanding ?? 0),
+        csvEscape(owed?.overdue ? `Yes (${owed.ageDays} days)` : "No"),
         csvEscape(s.note ?? ""),
       ].join(",");
     }),
   ];
 
   const csv = rows.join("\n");
-  const filenameParts = ["sales", from ?? "all", to ?? "present"];
+  const filenameParts = ["sales", from ?? "all", to ?? "present", ...(payment ? [payment] : [])];
 
   return new Response(csv, {
     headers: {

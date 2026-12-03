@@ -8,8 +8,12 @@ export class SaleError extends Error {}
 
 export type SaleLineRequest = { variantId: number; qty: number; discount?: DiscountRequest };
 
+/** Paid on the spot with a method, or a receivable settled later. */
+export type SalePayment = { type: "PAID"; methodId: number } | { type: "RECEIVABLE" };
+
 export type SaleRequest = {
   lines: SaleLineRequest[];
+  payment: SalePayment;
   customer: string | null;
   note: string | null;
   /** Discount on the whole sale, applied after line discounts. */
@@ -34,6 +38,19 @@ export async function recordSaleForBusiness(businessId: number, request: SaleReq
   }
   if (lines.some((l) => !Number.isSafeInteger(l.qty) || l.qty <= 0)) {
     throw new SaleError("Each quantity must be a whole number of 1 or more.");
+  }
+
+  const customer = request.customer?.trim() || null;
+  const payment = request.payment;
+  if (payment?.type === "RECEIVABLE") {
+    // Someone has to owe it: a receivable needs a customer name.
+    if (!customer) throw new SaleError("Enter the customer's name for a sale paid later.");
+  } else if (payment?.type === "PAID") {
+    if (!Number.isSafeInteger(payment.methodId) || payment.methodId <= 0) {
+      throw new SaleError("Choose how the customer paid.");
+    }
+  } else {
+    throw new SaleError("Choose whether the sale is paid now or later.");
   }
 
   let lineDiscounts, saleDiscount;
@@ -102,6 +119,20 @@ export async function recordSaleForBusiness(businessId: number, request: SaleReq
       throw e;
     }
 
+    if (payment.type === "RECEIVABLE" && priced.totalAmount === 0) {
+      throw new SaleError("Nothing is owed on a free sale - record it as paid.");
+    }
+
+    // The method must be one of THIS business's active methods.
+    let paymentMethodId: number | null = null;
+    if (payment.type === "PAID") {
+      const method = await tx.paymentMethod.findFirst({
+        where: { id: payment.methodId, businessId, active: true },
+      });
+      if (!method) throw new SaleError("That payment method isn't available. Reload the page and try again.");
+      paymentMethodId = method.id;
+    }
+
     const itemsData = lines.map((line, i) => {
       const variant = variantById.get(line.variantId)!;
       const computed = priced.lines[i];
@@ -119,22 +150,21 @@ export async function recordSaleForBusiness(businessId: number, request: SaleReq
       };
     });
 
-    // Until the payment UI lands (§11 build step 6), every sale is recorded
-    // as paid on the spot with no method - the same meaning sales had before
-    // batch 2. paidAt MUST be set: null now means "receivable / unpaid".
-    // soldAt and paidAt come from one instant so they compare equal.
+    // Paid now: soldAt and paidAt come from one instant so they compare
+    // equal. Receivable: paidAt stays null until marked paid.
     const now = new Date();
     const sale = await tx.sale.create({
       data: {
         businessId,
-        customer: request.customer || null,
+        customer,
         note: request.note || null,
         totalAmount: priced.totalAmount,
         discountType: saleDiscount?.type ?? null,
         discountInput: saleDiscount?.value ?? null,
         discountAmount: priced.saleDiscountAmount,
         soldAt: now,
-        paidAt: now,
+        paidAt: payment.type === "PAID" ? now : null,
+        paymentMethodId,
         items: { create: itemsData },
       },
     });

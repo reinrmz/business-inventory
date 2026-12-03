@@ -7,6 +7,7 @@ import { DEFAULT_TIMEZONE, isValidTimeZone } from "./timezone";
 
 export const DEFAULT_LOW_STOCK_THRESHOLD = 3;
 export const DEFAULT_EXPIRY_SOON_DAYS = 7;
+export const DEFAULT_AR_OVERDUE_DAYS = 90;
 
 export const SUPPORTED_CURRENCIES = ["PHP", "USD", "EUR", "GBP"];
 
@@ -16,6 +17,8 @@ export type BusinessSettings = {
   reinvestmentGoalMax: number;
   lowStockThreshold: number;
   expirySoonDays: number;
+  /** An unpaid sale is overdue at this many calendar days old (section 11, decision 5). */
+  arOverdueDays: number;
   /** IANA zone every date boundary uses (CLAUDE.md section 11, decision 6). */
   timezone: string;
 };
@@ -47,6 +50,7 @@ export async function getSettings(businessId: number): Promise<BusinessSettings>
     reinvestmentGoalMax: toInt(map.get("reinvestment_goal_max"), 0),
     lowStockThreshold: toInt(map.get("low_stock_threshold"), DEFAULT_LOW_STOCK_THRESHOLD),
     expirySoonDays: toInt(map.get("expiry_soon_days"), DEFAULT_EXPIRY_SOON_DAYS),
+    arOverdueDays: Math.max(1, toInt(map.get("ar_overdue_days"), DEFAULT_AR_OVERDUE_DAYS)),
     timezone: resolveTimezone(map.get("timezone")),
   };
 }

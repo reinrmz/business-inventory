@@ -4,6 +4,18 @@ import { getCurrentUser, getCurrentBusinessId } from "@/lib/auth";
 import { logout } from "./(auth)/actions";
 import { ThemeToggle } from "./theme-toggle";
 import { BusinessSwitcherSelect } from "./business-switcher-select";
+import { getSettings } from "@/lib/settings";
+import { getReceivables } from "@/lib/payments";
+
+// Overdue receivables for the active business (same shared rule as the
+// dashboard and the Sales "Overdue" filter). 0 when there is no business.
+async function overdueCountFor(userId: number): Promise<number> {
+  const { businessId } = await getCurrentBusinessId(userId);
+  if (!businessId) return 0;
+  const settings = await getSettings(businessId);
+  const receivables = await getReceivables(businessId, settings.timezone, settings.arOverdueDays);
+  return receivables.filter((r) => r.overdue).length;
+}
 
 const NAV_LINKS = [
   { href: "/", label: "Dashboard" },
@@ -15,6 +27,7 @@ const NAV_LINKS = [
 
 export async function Header() {
   const { user } = await getCurrentUser();
+  const overdueCount = user ? await overdueCountFor(user.id) : 0;
 
   return (
     <header className="border-b border-border bg-surface">
@@ -29,6 +42,15 @@ export async function Header() {
                 className="text-ink-muted transition-standard hover:text-ink"
               >
                 {link.label}
+                {link.href === "/sales" && overdueCount > 0 && (
+                  <span
+                    className="ml-1.5 rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-semibold text-white"
+                    title={`${overdueCount} overdue receivable${overdueCount === 1 ? "" : "s"}`}
+                  >
+                    {overdueCount}
+                    <span className="sr-only"> overdue receivable{overdueCount === 1 ? "" : "s"}</span>
+                  </span>
+                )}
               </Link>
             ))}
             {user.isAdmin && (

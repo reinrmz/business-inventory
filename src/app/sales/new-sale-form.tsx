@@ -77,18 +77,25 @@ function toRequest(d: DiscountDraft | null): DiscountRequest {
   return d ? { type: d.type, value: d.value } : null;
 }
 
+type PaymentType = "PAID" | "RECEIVABLE";
+
 export function NewSaleForm({
   variants,
   customerNames,
+  paymentMethods,
   currencySymbol,
 }: {
   variants: VariantOption[];
   customerNames: string[];
+  /** Active methods only, in display order. */
+  paymentMethods: { id: number; name: string }[];
   currencySymbol: string;
 }) {
   const [lines, setLines] = useState<Line[]>([EMPTY_LINE]);
   const [saleDiscount, setSaleDiscount] = useState<DiscountDraft | null>(null);
   const [customer, setCustomer] = useState("");
+  const [paymentType, setPaymentType] = useState<PaymentType>("PAID");
+  const [methodId, setMethodId] = useState<number>(paymentMethods[0]?.id ?? 0);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
@@ -172,6 +179,14 @@ export function NewSaleForm({
       setError(previewError);
       return;
     }
+    if (paymentType === "RECEIVABLE" && !customer.trim()) {
+      setError("Enter the customer's name for a sale paid later.");
+      return;
+    }
+    if (paymentType === "PAID" && !methodId) {
+      setError("Choose how the customer paid.");
+      return;
+    }
     startTransition(async () => {
       try {
         const result = await recordSale({
@@ -179,6 +194,7 @@ export function NewSaleForm({
           customer: customer.trim() || null,
           note: null,
           discount: toRequest(saleDiscount),
+          payment: paymentType === "PAID" ? { type: "PAID", methodId } : { type: "RECEIVABLE" },
         });
         if ("error" in result) {
           setError(result.error);
@@ -187,6 +203,7 @@ export function NewSaleForm({
         setLines([EMPTY_LINE]);
         setSaleDiscount(null);
         setCustomer("");
+        setPaymentType("PAID");
         router.refresh();
       } catch {
         setError("Failed to record the sale. Please try again.");
@@ -325,13 +342,49 @@ export function NewSaleForm({
       )}
 
       <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
+        <div role="radiogroup" aria-label="Payment" className="flex overflow-hidden rounded-lg border border-border text-sm">
+          {(
+            [
+              ["PAID", "Paid now"],
+              ["RECEIVABLE", "Pay later"],
+            ] as const
+          ).map(([type, label]) => (
+            <button
+              key={type}
+              type="button"
+              role="radio"
+              aria-checked={paymentType === type}
+              onClick={() => setPaymentType(type)}
+              className={`px-3 py-2 transition-standard ${
+                paymentType === type ? "bg-accent-soft font-medium text-accent" : "text-ink-muted hover:text-ink"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {paymentType === "PAID" && (
+          <select
+            aria-label="Payment method"
+            value={methodId}
+            onChange={(e) => setMethodId(Number(e.target.value))}
+            className="rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:border-accent"
+          >
+            {paymentMethods.length === 0 && <option value={0}>No payment methods - add one in Settings</option>}
+            {paymentMethods.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        )}
         <Combobox
           mode="freeText"
           aria-label="Customer"
           options={customerOptions}
           value={customer}
           onChange={setCustomer}
-          placeholder="Customer (optional)"
+          placeholder={paymentType === "RECEIVABLE" ? "Customer (required)" : "Customer (optional)"}
           className="w-64"
           inputClassName={`${FIELD} border-border`}
         />

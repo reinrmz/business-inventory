@@ -257,7 +257,30 @@ export function refundForReturn(params: {
   return entitlement(voidedQty + returnQty) - voidedAmount;
 }
 
-export type SaleStatus = "COMPLETED" | "PARTIALLY_RETURNED" | "CANCELLED";
+/**
+ * What the customer still owes on a sale: its current value (after
+ * returns) while unpaid, otherwise 0. A return on an unpaid sale therefore
+ * reduces the debt automatically.
+ */
+export function saleOutstanding(sale: {
+  paidAt: Date | null;
+  items: { lineTotal: number; voidedAmount?: number }[];
+}): number {
+  if (sale.paidAt !== null) return 0;
+  return sale.items.reduce((s, i) => s + i.lineTotal - (i.voidedAmount ?? 0), 0);
+}
+
+/**
+ * The ONE overdue rule (CLAUDE.md section 11, decision 5), shared by the
+ * dashboard panel, header badge, Sales filter and CSV: something is still
+ * owed AND the sale's calendar age in the business timezone has reached
+ * the threshold. Age is in whole calendar days from the sale date.
+ */
+export function isOverdue(outstanding: number, ageDays: number, overdueDays: number): boolean {
+  return outstanding > 0 && ageDays >= overdueDays;
+}
+
+export type SaleStatus ="COMPLETED" | "PARTIALLY_RETURNED" | "CANCELLED";
 
 /** Derived from quantities, never stored: nothing returned = Completed,
  * every unit returned = Cancelled, anything in between = Partially returned. */

@@ -4,6 +4,7 @@ import { getSettings } from "@/lib/settings";
 import { SettingsForm } from "./settings-form";
 import { AttributesSection } from "./attributes-section";
 import { ChangePasswordForm } from "./change-password-form";
+import { PaymentMethodsSection } from "./payment-methods-section";
 import { supportedTimeZones } from "@/lib/timezone";
 
 export const dynamic = "force-dynamic";
@@ -17,12 +18,17 @@ function timezoneOptions(current: string) {
 
 export default async function SettingsPage() {
   const { businessId } = await requireBusinessContext();
-  const [settings, attributes] = await Promise.all([
+  const [settings, attributes, methods] = await Promise.all([
     getSettings(businessId),
     prisma.attribute.findMany({
       where: { businessId },
       include: { values: { orderBy: { sortOrder: "asc" } } },
       orderBy: { name: "asc" },
+    }),
+    prisma.paymentMethod.findMany({
+      where: { businessId },
+      select: { id: true, name: true, active: true },
+      orderBy: [{ active: "desc" }, { sortOrder: "asc" }, { id: "asc" }],
     }),
   ]);
 
@@ -39,6 +45,10 @@ export default async function SettingsPage() {
 
       <section className="label-card p-6">
         <SettingsForm initial={settings} timezones={timezoneOptions(settings.timezone)} />
+      </section>
+
+      <section className="label-card p-6">
+        <PaymentMethodsSection methods={methods} />
       </section>
 
       <section className="label-card p-6">

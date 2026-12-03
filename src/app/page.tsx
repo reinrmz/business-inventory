@@ -20,6 +20,8 @@ import { LowStockPanel } from "@/components/low-stock-panel";
 import { ExpiringPanel } from "@/components/expiring-panel";
 import { CostAnalysisChart } from "@/components/cost-analysis-chart";
 import { ProductFilter } from "@/components/product-filter";
+import { PaymentsPanel } from "@/components/payments-panel";
+import { getCollectedByMethod, getReceivables } from "@/lib/payments";
 
 export const dynamic = "force-dynamic";
 
@@ -62,7 +64,7 @@ export default async function DashboardPage({
   const saleItemScopeWhere =
     productId || attributeValueId ? { variant: variantScopeWhere } : {};
 
-  const [saleItems, activeVariants, dailyTrend, weeklyTrend, topProducts, categoryBreakdown, lowStock, expiring, avgOrderValue, costAnalysis, allProducts, allAttributeValues] =
+  const [saleItems, activeVariants, dailyTrend, weeklyTrend, topProducts, categoryBreakdown, lowStock, expiring, avgOrderValue, costAnalysis, allProducts, allAttributeValues, collected, receivables] =
     await Promise.all([
       prisma.saleItem.findMany({
         where: { businessId, ...saleItemScopeWhere },
@@ -95,6 +97,9 @@ export default async function DashboardPage({
         },
         orderBy: [{ attribute: { name: "asc" } }, { sortOrder: "asc" }],
       }),
+      // Business-wide on purpose - product filters don't apply to money owed.
+      getCollectedByMethod(businessId),
+      getReceivables(businessId, settings.timezone, settings.arOverdueDays),
     ]);
 
   const currency = settings.currency;
@@ -195,6 +200,14 @@ export default async function DashboardPage({
           </p>
         </section>
       )}
+
+      <PaymentsPanel
+        collected={collected}
+        receivables={receivables}
+        overdueDays={settings.arOverdueDays}
+        currencySymbol={cur}
+        isFiltered={isFiltered}
+      />
 
       <SalesTrendChart
         daily={dailyTrend.map(({ label, revenue, sales, returns }) => ({ label, revenue, sales, returns }))}

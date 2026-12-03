@@ -10,6 +10,7 @@ const CAPS = {
   variant: 500,
   sale: 500,
   saleItemVoid: 1000,
+  paymentMethod: 20, // archived ones included
 } as const;
 
 type CappedTable = keyof typeof CAPS;
@@ -22,7 +23,15 @@ type CappedTable = keyof typeof CAPS;
 // until the transaction times out.
 type CountClient = Pick<
   typeof prisma,
-  "business" | "category" | "product" | "attribute" | "attributeValue" | "variant" | "sale" | "saleItemVoid"
+  | "business"
+  | "category"
+  | "product"
+  | "attribute"
+  | "attributeValue"
+  | "variant"
+  | "sale"
+  | "saleItemVoid"
+  | "paymentMethod"
 >;
 
 let demoBusinessId: number | null | undefined;
@@ -50,6 +59,8 @@ async function countForTable(client: CountClient, table: CappedTable, businessId
       return client.sale.count({ where: { businessId } });
     case "saleItemVoid":
       return client.saleItemVoid.count({ where: { businessId } });
+    case "paymentMethod":
+      return client.paymentMethod.count({ where: { businessId } });
   }
 }
 

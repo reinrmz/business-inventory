@@ -6,7 +6,10 @@ import { DateRangeFilter } from "@/components/date-range-filter";
 import { Pagination } from "@/components/pagination";
 import { CustomerCell } from "./customer-cell";
 import { ExportButton } from "./export-button";
-import { getBusinessTimezone } from "@/lib/settings";
+import { getSettings } from "@/lib/settings";
+import { getReceivables, parsePaymentFilter } from "@/lib/payments";
+import { PaymentFilter } from "./payment-filter";
+import { MarkPaid } from "./mark-paid";
 import { dayRangeFilter, formatDateTimeInZone } from "@/lib/timezone";
 import {
   describeDiscount,
@@ -24,23 +27,35 @@ const PAGE_SIZE = 25;
 export default async function SalesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ from?: string; to?: string; page?: string }>;
+  searchParams: Promise<{ from?: string; to?: string; page?: string; payment?: string }>;
 }) {
   const { businessId } = await requireBusinessContext();
-  const { from, to, page: pageRaw } = await searchParams;
+  const { from, to, page: pageRaw, payment: paymentRaw } = await searchParams;
+  const payment = parsePaymentFilter(paymentRaw);
   const page = Math.max(1, Number(pageRaw) || 1);
 
   // from/to are calendar dates in the BUSINESS timezone; the range covers
   // whole local days, inclusive of `to` (not the server's UTC days).
-  const timeZone = await getBusinessTimezone(businessId);
+  const settings = await getSettings(businessId);
+  const timeZone = settings.timezone;
   const soldAtFilter = dayRangeFilter(from, to, timeZone);
+
+  // Receivables come from the one shared helper, so the Unpaid/Overdue
+  // filter, the overdue badge, the CSV and the dashboard always agree.
+  const receivables = await getReceivables(businessId, timeZone, settings.arOverdueDays);
+  const receivableById = new Map(receivables.map((r) => [r.saleId, r]));
+  const overdueCount = receivables.filter((r) => r.overdue).length;
+  const filteredIds = payment
+    ? receivables.filter((r) => payment === "unpaid" || r.overdue).map((r) => r.saleId)
+    : undefined;
 
   const where = {
     businessId,
     ...(soldAtFilter.gte || soldAtFilter.lt ? { soldAt: soldAtFilter } : {}),
+    ...(filteredIds ? { id: { in: filteredIds } } : {}),
   };
 
-  const [variants, sales, totalCount, cur, customerRows] = await Promise.all([
+  const [variants, sales, totalCount, cur, customerRows, methods] = await Promise.all([
     // Zero-stock items are included (shown disabled in the picker) so the
     // owner sees "out of stock" instead of wondering where the item went.
     prisma.variant.findMany({
@@ -57,6 +72,7 @@ export default async function SalesPage({
       skip: (page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
       include: {
+        paymentMethod: true,
         items: {
           orderBy: { id: "asc" },
           include: {
@@ -75,7 +91,9 @@ export default async function SalesPage({
       orderBy: { soldAt: "desc" },
       take: 500,
     }),
+    prisma.paymentMethod.findMany({ where: { businessId }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }] }),
   ]);
+  const activeMethods = methods.filter((m) => m.active).map((m) => ({ id: m.id, name: m.name }));
 
   const pageCount = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
 
@@ -101,14 +119,20 @@ export default async function SalesPage({
         </p>
       </div>
 
-      <NewSaleForm variants={variantOptions} customerNames={customerNames} currencySymbol={cur} />
+      <NewSaleForm
+        variants={variantOptions}
+        customerNames={customerNames}
+        paymentMethods={activeMethods}
+        currencySymbol={cur}
+      />
 
       <section className="overflow-hidden rounded-xl border border-border bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
           <h2 className="font-display text-lg font-bold">
             Sales <span className="text-ink-muted font-normal">({totalCount})</span>
           </h2>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <PaymentFilter overdueCount={overdueCount} />
             <DateRangeFilter timeZone={timeZone} />
             <ExportButton />
           </div>
@@ -180,6 +204,31 @@ export default async function SalesPage({
                         >
                           {SALE_STATUS_LABEL[status]}
                         </span>
+                        {(() => {
+                          const owed = receivableById.get(s.id);
+                          if (s.paidAt !== null) {
+                            return (
+                              <span className="block whitespace-nowrap text-xs text-ink-muted">
+                                Paid{s.paymentMethod ? ` · ${s.paymentMethod.name}` : ""}
+                              </span>
+                            );
+                          }
+                          if (!owed) {
+                            return <span className="block text-xs text-ink-muted">Unpaid · nothing owed</span>;
+                          }
+                          return (
+                            <>
+                              <span
+                                className={`block whitespace-nowrap text-xs font-medium ${owed.overdue ? "text-danger" : "text-gold"}`}
+                              >
+                                {owed.overdue ? "Overdue" : "Unpaid"} · {cur}
+                                {owed.outstanding.toLocaleString()}
+                                {owed.overdue && ` · ${owed.ageDays}d`}
+                              </span>
+                              <MarkPaid saleId={s.id} methods={activeMethods} />
+                            </>
+                          );
+                        })()}
                         {s.isOpeningBalance ? (
                           <span className="block text-xs text-ink-muted">Opening balance</span>
                         ) : (
@@ -208,13 +257,19 @@ export default async function SalesPage({
             {sales.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-5 py-10 text-center text-ink-muted">
-                  {from || to ? "No sales in this date range." : "No sales yet."}
+                  {payment
+                    ? payment === "overdue"
+                      ? "No overdue receivables."
+                      : "No unpaid sales."
+                    : from || to
+                      ? "No sales in this date range."
+                      : "No sales yet."}
                 </td>
               </tr>
             )}
           </tbody>
         </table>
-        <Pagination page={page} pageCount={pageCount} basePath="/sales" searchParams={{ from, to }} />
+        <Pagination page={page} pageCount={pageCount} basePath="/sales" searchParams={{ from, to, payment }} />
       </section>
     </div>
   );

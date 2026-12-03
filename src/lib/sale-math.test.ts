@@ -14,7 +14,10 @@ import {
   resolveDiscount,
   SaleMathError,
   saleStatus,
+  saleOutstanding,
+  isOverdue,
 } from "./sale-math";
+import { calendarDateInZone, daysBetween, todayInZone } from "./timezone";
 
 describe("parseDiscountRequest", () => {
   it("treats missing, empty and zero as no discount", () => {
@@ -45,6 +48,41 @@ describe("saleStatus", () => {
     expect(saleStatus([{ qty: 2, voidedQty: 1 }, { qty: 1, voidedQty: 0 }])).toBe("PARTIALLY_RETURNED");
     expect(saleStatus([{ qty: 2, voidedQty: 2 }, { qty: 1, voidedQty: 0 }])).toBe("PARTIALLY_RETURNED");
     expect(saleStatus([{ qty: 2, voidedQty: 2 }, { qty: 1, voidedQty: 1 }])).toBe("CANCELLED");
+  });
+});
+
+describe("saleOutstanding / isOverdue", () => {
+  const items = [
+    { lineTotal: 500, voidedAmount: 250 },
+    { lineTotal: 300, voidedAmount: 0 },
+  ];
+  it("is the current value while unpaid, 0 once paid", () => {
+    expect(saleOutstanding({ paidAt: null, items })).toBe(550);
+    expect(saleOutstanding({ paidAt: new Date(), items })).toBe(0);
+  });
+
+  it("a fully returned unpaid sale owes nothing and is never overdue", () => {
+    const owed = saleOutstanding({ paidAt: null, items: [{ lineTotal: 300, voidedAmount: 300 }] });
+    expect(owed).toBe(0);
+    expect(isOverdue(owed, 400, 90)).toBe(false);
+  });
+
+  it("becomes overdue on the threshold day, not before", () => {
+    expect(isOverdue(100, 89, 90)).toBe(false);
+    expect(isOverdue(100, 90, 90)).toBe(true);
+  });
+
+  it("overdue flips at business midnight, not UTC midnight", () => {
+    // Sold 2026-09-04 23:30 Manila (= 15:30Z). 90 calendar days later is
+    // 2026-12-03 in Manila.
+    const soldAt = new Date("2026-09-04T15:30:00Z");
+    const tz = "Asia/Manila";
+    const age = (nowIso: string) =>
+      daysBetween(calendarDateInZone(soldAt, tz), todayInZone(tz, new Date(nowIso)));
+    // 2026-12-02 23:59 Manila: 89 days
+    expect(isOverdue(100, age("2026-12-02T15:59:00Z"), 90)).toBe(false);
+    // 2026-12-03 00:01 Manila (still Dec 2 in UTC): 90 days
+    expect(isOverdue(100, age("2026-12-02T16:01:00Z"), 90)).toBe(true);
   });
 });
 
