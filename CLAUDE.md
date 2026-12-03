@@ -847,3 +847,44 @@ duplicate scan; currency change relabels past amounts without conversion
    distinct / cross-tenant / edit category-only / rename-confirm) + DB
    check.
 9. Demo seed showcasing every feature; Turso rollout per the steps above.
+   **Demo seed done 2026-12-03** (`prisma/seed-demo.ts`): ~4 months of
+   "Demo Boutique" (USD, America/New_York) replayed as an event script
+   through the real `recordSaleForBusiness` / `returnSaleItems` /
+   `markSalePaidForBusiness` / `setPaymentMethodActive`, then backdated
+   (never into the future). Shows: line + sale discounts (% and amount),
+   partial / whole / not-restocked returns, Cash/Card/Venmo/Bank transfer
+   + archived Check, a receivable paid later, 2 overdue + 1 open
+   receivable, 2 uncosted lines (Eucalyptus Mint 100 ml), out-of-stock +
+   low stock, an expiring diffuser, a price change, retired "Lavender
+   Fields", 2 categories / 2 attributes. ~2 s locally, repeatable;
+   the cron route sets `maxDuration = 60` for Turso latency. Verified:
+   revenue = collected + receivables, header = Σ lines, no negative
+   stock, all pages render with no console errors. `next build` passes.
+   **Turso tooling done**: `npm run db:migrate:turso`
+   (`scripts/turso-migrate.ts`) applies `prisma/migrations` to a libsql
+   URL (Prisma CLI can't), each migration + its `_turso_migrations` row
+   in one libSQL `migrate()` transaction (FKs off; PRAGMA lines
+   dropped), then `PRAGMA foreign_key_check`. Refuses a DB with app
+   tables but no record unless `--baseline=<last migration it has>`;
+   `--dry-run` writes nothing. Rehearsed: fresh file → schema identical
+   to `prisma migrate deploy` (23 objects), seeds run, re-run is a
+   no-op; pre-batch-2 copy + `--baseline=20260723000258_add_variant_expiry`
+   → only batch 2 applied, backfill correct (all legacy sales paid at
+   soldAt, opening flag on the ₱3,570 sale, 4 methods per business).
+
+   **Rollout runbook (needs the owner's Turso + Vercel accounts):**
+   - *First deploy (no production DB yet):* create the Turso DB + an
+     auth token → locally, with `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN`
+     set in the shell: `npm run db:migrate:turso`, then
+     `npx tsx prisma/seed.ts` (Excel import + admin login) and
+     `npx tsx prisma/seed-demo.ts` → in Vercel (Production) set
+     `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CRON_SECRET` → merge the
+     branch to `main` (Vercel deploys it) → log in, change the admin
+     password in Settings, check Fragrenz revenue ₱3,570 / stock value
+     ₱38,865, try the demo, call `/api/cron/reset-demo` once with
+     `Authorization: Bearer $CRON_SECRET`.
+   - *Existing production DB with real data:* the maintenance-window
+     steps above: pause writes, back up (`turso db create <new>
+     --from-db <prod>` or a `.dump`), `--dry-run`, then migrate with
+     `--baseline=<last migration already there>`, verify counts and
+     revenue, deploy, reopen.

@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { seedDemoBusinessData } from "../../../../../prisma/seed-demo";
 
+// The reset replays ~4 months of demo activity through the real sale/return
+// functions - a few hundred round trips to Turso, so allow more than the
+// default function time.
+export const maxDuration = 60;
+
 // Triggered by Vercel Cron (see vercel.json). Protected by CRON_SECRET so
 // it can't be publicly triggered by anyone hitting the URL.
 export async function GET(request: NextRequest) {
