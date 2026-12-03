@@ -51,6 +51,7 @@ export function InventoryFilters({
   const stock = searchParams.get("stock") ?? "";
   const expiry = searchParams.get("expiry") ?? "";
   const variant = searchParams.get("variant") ?? "";
+  const cost = searchParams.get("cost") ?? "";
 
   const selectClass =
     "rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none transition-standard focus:border-accent";
@@ -110,13 +111,24 @@ export function InventoryFilters({
         ))}
       </select>
 
-      {(stock || expiry || variant) && (
+      <select
+        value={cost}
+        onChange={(e) => setParam("cost", e.target.value)}
+        className={selectClass}
+        title="Items without a cost are left out of profit when sold"
+      >
+        <option value="">All costs</option>
+        <option value="missing">Missing cost</option>
+      </select>
+
+      {(stock || expiry || variant || cost) && (
         <button
           onClick={() => {
             const params = new URLSearchParams(searchParams);
             params.delete("stock");
             params.delete("expiry");
             params.delete("variant");
+            params.delete("cost");
             params.delete("page");
             startTransition(() => router.push(`${pathname}?${params.toString()}`));
           }}

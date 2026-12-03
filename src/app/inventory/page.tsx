@@ -15,10 +15,17 @@ const PAGE_SIZE = 25;
 export default async function InventoryPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; page?: string; stock?: string; expiry?: string; variant?: string }>;
+  searchParams: Promise<{
+    q?: string;
+    page?: string;
+    stock?: string;
+    expiry?: string;
+    variant?: string;
+    cost?: string;
+  }>;
 }) {
   const { businessId } = await requireBusinessContext();
-  const { q, page: pageRaw, stock, expiry, variant: variantAttrRaw } = await searchParams;
+  const { q, page: pageRaw, stock, expiry, variant: variantAttrRaw, cost } = await searchParams;
   const page = Math.max(1, Number(pageRaw) || 1);
   const variantAttributeValueId = variantAttrRaw ? Number(variantAttrRaw) : null;
 
@@ -54,6 +61,8 @@ export default async function InventoryPage({
     ...(q ? { product: { name: { contains: q } } } : {}),
     ...stockWhere,
     ...expiryWhere,
+    // "Missing cost": sales of these would be left out of profit.
+    ...(cost === "missing" ? { cost: null } : {}),
     ...(variantAttributeValueId
       ? { attributes: { some: { attributeValueId: variantAttributeValueId } } }
       : {}),
@@ -85,7 +94,7 @@ export default async function InventoryPage({
     }),
   ]);
 
-  const filtersActive = Boolean(stock || expiry || variantAttrRaw);
+  const filtersActive = Boolean(stock || expiry || variantAttrRaw || cost);
 
   const stockValue = allActiveVariants.reduce((sum, v) => sum + v.stockQty * v.price, 0);
   const pageCount = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
@@ -152,7 +161,7 @@ export default async function InventoryPage({
           page={page}
           pageCount={pageCount}
           basePath="/inventory"
-          searchParams={{ q, stock, expiry, variant: variantAttrRaw }}
+          searchParams={{ q, stock, expiry, variant: variantAttrRaw, cost }}
         />
       </section>
     </div>

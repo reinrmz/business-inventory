@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireBusinessContext } from "@/lib/auth";
 import { currencySymbolFor } from "@/lib/currency";
@@ -163,6 +164,28 @@ export default async function DashboardPage({
           )}
         </div>
       </div>
+
+      {lineSummary.pendingReviewCount > 0 && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-gold/40 bg-gold-soft px-4 py-3 text-sm"
+        >
+          <span aria-hidden className="font-bold text-gold">!</span>
+          <span>
+            <span className="tnum font-medium">
+              {lineSummary.pendingReviewCount} sale line{lineSummary.pendingReviewCount === 1 ? "" : "s"} (
+              {cur}
+              {lineSummary.pendingReviewRevenue.toLocaleString()})
+            </span>{" "}
+            {lineSummary.pendingReviewCount === 1 ? "has" : "have"} no cost and{" "}
+            {lineSummary.pendingReviewCount === 1 ? "is" : "are"} left out of profit
+            {isFiltered ? " in this view" : ""}.
+          </span>
+          <Link href="/sales/cost-review" className="ml-auto font-medium text-accent hover:underline">
+            Review
+          </Link>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Revenue" value={`${cur}${revenue.toLocaleString()}`} sub={currency} />
