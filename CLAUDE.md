@@ -823,5 +823,27 @@ duplicate scan; currency change relabels past amounts without conversion
    crashing VS Code; browser tests now run under a watchdog that kills
    project node processes past 50 (cause unconfirmed; didn't recur after
    clearing `.next/dev`).
-8. Near-duplicate detection.
+8. ~~Near-duplicate detection.~~ done 2026-12-03.
+   `src/lib/product-names.ts` (pure, unit-tested): `normalizeName`,
+   `compareNames` → `strong` | `soft` | null, `findSimilarProducts`.
+   Strong = same word set, or same letters ignoring spaces ("Goodgirl").
+   Soft = one word set inside the other, or a near spelling. The planned
+   whole-string ratio ≥ 0.85 alone flagged "ECLAT for men" / "ECLAT for
+   women", so a spelling match also needs every differing word to pair
+   with a near word (ratio ≥ 0.8, a neighbour swap = 1 edit) and number
+   words to agree ("50ml" ≠ "100ml"); "Oil" / "Soil" never match.
+   `createProduct` / `updateProduct` now return `ProductFormResult`
+   (`{ok}` | `{error}` | `{warning: {name, matches}}`) instead of
+   throwing; the check runs before any write, scoped to the business
+   (active + retired, self excluded), and is skipped only when the form
+   resubmits `confirmedName` equal to the same name. A rename is checked
+   only if the normalized name changed. Client forms
+   `add-product-form.tsx` / `edit-product-form.tsx` + shared
+   `duplicate-warning.tsx` ("Add/Save anyway", "Change the name",
+   "Reactivate instead?" for a retired match on create). Also fixed:
+   `updateProduct` used to null `notes` on every inline edit (the form
+   never sends notes); now it writes notes only when sent. Verified:
+   12 matcher tests, browser flow (strong / soft / retired-reactivate /
+   distinct / cross-tenant / edit category-only / rename-confirm) + DB
+   check.
 9. Demo seed showcasing every feature; Turso rollout per the steps above.

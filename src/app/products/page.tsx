@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { requireBusinessContext } from "@/lib/auth";
-import { createProduct, setProductActive, createCategory } from "./actions";
+import { setProductActive, createCategory } from "./actions";
 import { EditProductForm } from "./edit-product-form";
+import { AddProductForm } from "./add-product-form";
 import { AddVariantForm } from "./add-variant-form";
 import { VariantRow } from "./variant-row";
 import { ProductsFilters } from "./products-filters";
@@ -84,34 +85,7 @@ export default async function ProductsPage({
       {categories.length > 0 && (
         <section className="label-card p-5">
           <h2 className="mb-4 font-display text-lg font-bold">Add a product</h2>
-          <form action={createProduct} className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-            <input
-              name="name"
-              placeholder="Product name"
-              required
-              className="rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none transition-standard focus:border-accent sm:col-span-2"
-            />
-            <select
-              name="categoryId"
-              required
-              className="rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none transition-standard focus:border-accent"
-            >
-              <option value="">Category…</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <button className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-ink transition-standard hover:opacity-90">
-              Add product
-            </button>
-            <input
-              name="notes"
-              placeholder="Notes (optional)"
-              className="rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none transition-standard focus:border-accent sm:col-span-4"
-            />
-          </form>
+          <AddProductForm categories={categories} />
         </section>
       )}
 

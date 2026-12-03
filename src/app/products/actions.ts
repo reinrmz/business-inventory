@@ -4,20 +4,20 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireBusinessContext } from "@/lib/auth";
 import { assertUnderDemoCap } from "@/lib/demo-limits";
+import { findSimilarProducts, normalizeName, type SimilarProduct } from "@/lib/product-names";
 
-// categoryId arrives from the form, so it must be checked against the
-// caller's business - otherwise a crafted request could attach a product to
-// another business's category (the FK alone only proves the category exists).
+export type ProductFormResult =
+  | { ok: true }
+  | { error: string }
+  | { warning: { name: string; matches: SimilarProduct[] } };
+
+// IDs picked from a dropdown arrive from the form, so each one is checked
+// against the caller's business - otherwise a crafted request could attach a
+// product to another business's category, or a variant to another business's
+// attribute value (the FK alone only proves the row exists). A product's
+// categoryId is checked inline in createProduct / updateProduct. An
+// attribute value must belong to this business AND to its attribute.
 // Not exported: every export of a "use server" file becomes a callable action.
-async function assertCategoryOwned(businessId: number, categoryId: number) {
-  const category = await prisma.category.findFirst({ where: { id: categoryId, businessId } });
-  if (!category) {
-    throw new Error("Category not found.");
-  }
-}
-
-// Same reasoning for attribute values picked from a dropdown: the submitted
-// id must belong to this business AND to the attribute it was submitted for.
 async function assertAttributeValueOwned(businessId: number, attributeId: number, attributeValueId: number) {
   const value = await prisma.attributeValue.findFirst({
     where: { id: attributeValueId, businessId, attributeId },
@@ -27,7 +27,24 @@ async function assertAttributeValueOwned(businessId: number, attributeId: number
   }
 }
 
-export async function createProduct(formData: FormData) {
+// Near-duplicate names (CLAUDE.md section 11, decision 8): before writing,
+// the action returns a warning listing look-alike products of THIS business
+// (active and retired). The form shows it and, if the owner confirms,
+// resubmits with `confirmedName` equal to the same name - only then is the
+// check skipped. Advisory: it never blocks a confirmed name.
+async function similarProductsFor(businessId: number, name: string, excludeId?: number) {
+  const products = await prisma.product.findMany({
+    where: { businessId },
+    select: { id: true, name: true, active: true },
+  });
+  return findSimilarProducts(name, products, excludeId);
+}
+
+function nameConfirmed(formData: FormData, name: string) {
+  return String(formData.get("confirmedName") ?? "").trim() === name;
+}
+
+export async function createProduct(formData: FormData): Promise<ProductFormResult> {
   const { businessId } = await requireBusinessContext();
 
   const name = String(formData.get("name") ?? "").trim();
@@ -35,43 +52,69 @@ export async function createProduct(formData: FormData) {
   const notes = String(formData.get("notes") ?? "").trim() || null;
 
   if (!name || !categoryId) {
-    throw new Error("Name and category are required.");
+    return { error: "Name and category are required." };
+  }
+  const category = await prisma.category.findFirst({ where: { id: categoryId, businessId } });
+  if (!category) {
+    return { error: "Category not found. Reload the page and try again." };
   }
 
-  await assertCategoryOwned(businessId, categoryId);
-  await assertUnderDemoCap(businessId, "product");
+  if (!nameConfirmed(formData, name)) {
+    const matches = await similarProductsFor(businessId, name);
+    if (matches.length > 0) return { warning: { name, matches } };
+  }
+
+  try {
+    await assertUnderDemoCap(businessId, "product");
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
 
   await prisma.product.create({
     data: { businessId, name, categoryId, notes },
   });
 
   revalidatePath("/products");
+  return { ok: true };
 }
 
-export async function updateProduct(formData: FormData) {
+export async function updateProduct(formData: FormData): Promise<ProductFormResult> {
   const { businessId } = await requireBusinessContext();
 
   const id = Number(formData.get("id"));
   const name = String(formData.get("name") ?? "").trim();
   const categoryId = Number(formData.get("categoryId"));
-  const notes = String(formData.get("notes") ?? "").trim() || null;
 
   if (!id || !name || !categoryId) {
-    throw new Error("Name and category are required.");
+    return { error: "Name and category are required." };
   }
 
   const existing = await prisma.product.findFirst({ where: { id, businessId } });
   if (!existing) {
-    throw new Error("Product not found.");
+    return { error: "Product not found. Reload the page." };
   }
-  await assertCategoryOwned(businessId, categoryId);
+  const category = await prisma.category.findFirst({ where: { id: categoryId, businessId } });
+  if (!category) {
+    return { error: "Category not found. Reload the page and try again." };
+  }
 
+  // Only a real rename is checked - changing just the category or the
+  // capitalisation of the same name never warns.
+  const renamed = normalizeName(name) !== normalizeName(existing.name);
+  if (renamed && !nameConfirmed(formData, name)) {
+    const matches = await similarProductsFor(businessId, name, id);
+    if (matches.length > 0) return { warning: { name, matches } };
+  }
+
+  // Notes aren't edited inline, so they're only written when the form sends them.
+  const notes = formData.has("notes") ? String(formData.get("notes") ?? "").trim() || null : undefined;
   await prisma.product.update({
     where: { id },
-    data: { name, categoryId, notes },
+    data: { name, categoryId, ...(notes !== undefined ? { notes } : {}) },
   });
 
   revalidatePath("/products");
+  return { ok: true };
 }
 
 // Soft-delete: keeps historical sale links intact (CLAUDE.md section 2/4).
