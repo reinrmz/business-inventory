@@ -38,6 +38,53 @@ export function parsePercentInput(text: string): number {
   return bp;
 }
 
+/** A discount as the form sends it: the raw text the user typed. */
+export type DiscountRequest = { type: DiscountType; value: string } | null;
+
+/**
+ * Turns what the user typed into a DiscountInput. Used by both the form's
+ * live preview and the server, so they accept exactly the same input. An
+ * empty field or a zero means "no discount" (null).
+ */
+export function parseDiscountRequest(req: DiscountRequest | undefined): DiscountInput {
+  if (!req) return null;
+  const text = String(req.value ?? "").trim();
+  if (text === "") return null;
+
+  if (req.type === "AMOUNT") {
+    if (!/^\d+$/.test(text)) {
+      throw new SaleMathError("Enter the discount as a whole amount, like 50.");
+    }
+    const value = Number(text);
+    if (!Number.isSafeInteger(value)) {
+      throw new SaleMathError("That discount amount is too large.");
+    }
+    return value === 0 ? null : { type: "AMOUNT", value };
+  }
+
+  if (req.type === "PERCENT") {
+    const bp = parsePercentInput(text);
+    return bp === 0 ? null : { type: "PERCENT", value: bp };
+  }
+
+  throw new SaleMathError("Unknown discount type.");
+}
+
+/** Sum of qty x unitPrice over a sale's lines: the price before any
+ * discount. gross - Sale.totalAmount = total discount given. */
+export function saleGrossTotal(items: { qty: number; unitPrice: number }[]): number {
+  return items.reduce((s, i) => s + i.qty * i.unitPrice, 0);
+}
+
+/** Short label for a stored discount: "10%", "12.5%", or "₱50". */
+export function describeDiscount(type: string | null, input: number | null, currencySymbol: string): string | null {
+  if (!type || input === null) return null;
+  if (type === "PERCENT") {
+    return `${(input / 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
+  }
+  return `${currencySymbol}${input.toLocaleString()}`;
+}
+
 /**
  * Resolves a discount against the amount it applies to, returning the whole
  * currency amount taken off. Percentages round half-up (12.5% of 7 = 0.875

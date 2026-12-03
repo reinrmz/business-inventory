@@ -6,12 +6,46 @@ import {
   lineCurrentRevenue,
   lineNeedsCostReview,
   lineProfit,
+  describeDiscount,
   marginPct,
+  parseDiscountRequest,
   parsePercentInput,
   refundForReturn,
   resolveDiscount,
   SaleMathError,
 } from "./sale-math";
+
+describe("parseDiscountRequest", () => {
+  it("treats missing, empty and zero as no discount", () => {
+    expect(parseDiscountRequest(undefined)).toBeNull();
+    expect(parseDiscountRequest(null)).toBeNull();
+    expect(parseDiscountRequest({ type: "AMOUNT", value: "  " })).toBeNull();
+    expect(parseDiscountRequest({ type: "AMOUNT", value: "0" })).toBeNull();
+    expect(parseDiscountRequest({ type: "PERCENT", value: "0.00" })).toBeNull();
+  });
+
+  it("parses amounts and percentages", () => {
+    expect(parseDiscountRequest({ type: "AMOUNT", value: " 50 " })).toEqual({ type: "AMOUNT", value: 50 });
+    expect(parseDiscountRequest({ type: "PERCENT", value: "12.5" })).toEqual({ type: "PERCENT", value: 1250 });
+  });
+
+  it("rejects bad input", () => {
+    for (const value of ["-5", "5.5", "abc", "1e3"]) {
+      expect(() => parseDiscountRequest({ type: "AMOUNT", value }), value).toThrow(SaleMathError);
+    }
+    expect(() => parseDiscountRequest({ type: "PERCENT", value: "101" })).toThrow(SaleMathError);
+    expect(() => parseDiscountRequest({ type: "BOGUS" as "AMOUNT", value: "5" })).toThrow(SaleMathError);
+  });
+});
+
+describe("describeDiscount", () => {
+  it("labels stored discounts", () => {
+    expect(describeDiscount("PERCENT", 1000, "₱")).toBe("10%");
+    expect(describeDiscount("PERCENT", 1250, "₱")).toBe("12.5%");
+    expect(describeDiscount("AMOUNT", 50, "₱")).toBe("₱50");
+    expect(describeDiscount(null, null, "₱")).toBeNull();
+  });
+});
 
 describe("parsePercentInput", () => {
   it("converts to basis points", () => {

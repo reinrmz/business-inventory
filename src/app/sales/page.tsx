@@ -8,6 +8,7 @@ import { CustomerCell } from "./customer-cell";
 import { ExportButton } from "./export-button";
 import { getBusinessTimezone } from "@/lib/settings";
 import { dayRangeFilter, formatDateTimeInZone } from "@/lib/timezone";
+import { describeDiscount, saleGrossTotal } from "@/lib/sale-math";
 
 export const dynamic = "force-dynamic";
 
@@ -115,10 +116,26 @@ export default async function SalesPage({
                   <CustomerCell saleId={s.id} customer={s.customer} />
                 </td>
                 <td className="px-5 py-3 text-ink-muted">
-                  {s.items.map((i) => `${i.qty}× ${i.variant.product.name}`).join(", ")}
+                  {s.items
+                    .map((i) => {
+                      const off = describeDiscount(i.lineDiscountType, i.lineDiscountInput, cur);
+                      return `${i.qty}× ${i.variant.product.name}${off ? ` (−${off})` : ""}`;
+                    })
+                    .join(", ")}
                 </td>
                 <td className="tnum px-5 py-3 font-medium">
                   {cur}{s.totalAmount.toLocaleString()}
+                  {(() => {
+                    const discount = saleGrossTotal(s.items) - s.totalAmount;
+                    if (discount <= 0) return null;
+                    const saleOff = describeDiscount(s.discountType, s.discountInput, cur);
+                    return (
+                      <span className="block whitespace-nowrap text-xs font-normal text-ink-muted">
+                        −{cur}{discount.toLocaleString()} discount
+                        {saleOff && <span className="block">{saleOff} off whole sale</span>}
+                      </span>
+                    );
+                  })()}
                 </td>
               </tr>
             ))}

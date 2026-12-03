@@ -4,6 +4,14 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { recordSale } from "./actions";
 import { Combobox, type ComboboxOption } from "@/components/combobox";
+import {
+  computeSale,
+  parseDiscountRequest,
+  SaleMathError,
+  type ComputedSale,
+  type DiscountRequest,
+  type DiscountType,
+} from "@/lib/sale-math";
 
 type VariantOption = {
   id: number;
@@ -14,10 +22,60 @@ type VariantOption = {
   hasCost: boolean;
 };
 
-type Line = { variantId: number; qty: number };
+type DiscountDraft = { type: DiscountType; value: string };
+
+/** discount null = no discount field shown for this line */
+type Line = { variantId: number; qty: number; discount: DiscountDraft | null };
+
+const EMPTY_LINE: Line = { variantId: 0, qty: 1, discount: null };
 
 const FIELD =
   "w-full rounded-lg border bg-bg px-3 py-2 text-sm outline-none transition-standard focus:border-accent";
+const LINK = "text-xs text-ink-muted underline decoration-border underline-offset-2 hover:text-ink";
+
+function DiscountField({
+  draft,
+  onChange,
+  onRemove,
+  currencySymbol,
+  label,
+}: {
+  draft: DiscountDraft;
+  onChange: (d: DiscountDraft) => void;
+  onRemove: () => void;
+  currencySymbol: string;
+  label: string;
+}) {
+  return (
+    <div className="flex items-center gap-1" role="group" aria-label={label}>
+      <select
+        aria-label={`${label} type`}
+        value={draft.type}
+        onChange={(e) => onChange({ ...draft, type: e.target.value as DiscountType })}
+        className="rounded-lg border border-border bg-bg px-2 py-2 text-sm outline-none focus:border-accent"
+      >
+        <option value="AMOUNT">{currencySymbol}</option>
+        <option value="PERCENT">%</option>
+      </select>
+      <input
+        aria-label={`${label} value`}
+        inputMode="decimal"
+        autoFocus
+        value={draft.value}
+        placeholder={draft.type === "PERCENT" ? "10" : "50"}
+        onChange={(e) => onChange({ ...draft, value: e.target.value })}
+        className="tnum w-20 rounded-lg border border-border bg-bg px-2 py-2 text-sm outline-none focus:border-accent"
+      />
+      <button type="button" onClick={onRemove} aria-label={`Remove ${label.toLowerCase()}`} className={LINK}>
+        ×
+      </button>
+    </div>
+  );
+}
+
+function toRequest(d: DiscountDraft | null): DiscountRequest {
+  return d ? { type: d.type, value: d.value } : null;
+}
 
 export function NewSaleForm({
   variants,
@@ -28,13 +86,15 @@ export function NewSaleForm({
   customerNames: string[];
   currencySymbol: string;
 }) {
-  const [lines, setLines] = useState<Line[]>([{ variantId: 0, qty: 1 }]);
+  const [lines, setLines] = useState<Line[]>([EMPTY_LINE]);
+  const [saleDiscount, setSaleDiscount] = useState<DiscountDraft | null>(null);
   const [customer, setCustomer] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
 
   const variantById = useMemo(() => new Map(variants.map((v) => [v.id, v])), [variants]);
+  const money = (n: number) => `${currencySymbol}${n.toLocaleString()}`;
 
   const itemOptions: ComboboxOption[] = useMemo(
     () =>
@@ -63,10 +123,27 @@ export function NewSaleForm({
     if (l.variantId) requestedByVariant.set(l.variantId, (requestedByVariant.get(l.variantId) ?? 0) + l.qty);
   }
 
-  const total = lines.reduce((sum, l) => {
-    const v = variantById.get(l.variantId);
-    return v ? sum + v.price * l.qty : sum;
-  }, 0);
+  // Live preview with the SAME sale-math the server uses (the server
+  // recomputes from current prices and is authoritative).
+  const pickedIndexes = lines.flatMap((l, i) => (variantById.has(l.variantId) ? [i] : []));
+  let preview: ComputedSale | null = null;
+  let previewError: string | null = null;
+  if (pickedIndexes.length > 0) {
+    try {
+      preview = computeSale(
+        pickedIndexes.map((i) => ({
+          unitPrice: variantById.get(lines[i].variantId)!.price,
+          qty: lines[i].qty,
+          discount: parseDiscountRequest(toRequest(lines[i].discount)),
+        })),
+        parseDiscountRequest(toRequest(saleDiscount)),
+      );
+    } catch (e) {
+      previewError = e instanceof SaleMathError ? e.message : "Check the quantities and discounts.";
+    }
+  }
+  const previewByLine = new Map(pickedIndexes.map((lineIndex, k) => [lineIndex, preview?.lines[k]]));
+  const lineDiscountTotal = preview ? preview.grossTotal - preview.subtotal : 0;
 
   const uncostedLines = lines.filter((l) => {
     const v = variantById.get(l.variantId);
@@ -78,11 +155,11 @@ export function NewSaleForm({
   }
 
   function addLine() {
-    setLines((prev) => [...prev, { variantId: 0, qty: 1 }]);
+    setLines((prev) => [...prev, EMPTY_LINE]);
   }
 
   function removeLine(index: number) {
-    setLines((prev) => (prev.length === 1 ? [{ variantId: 0, qty: 1 }] : prev.filter((_, i) => i !== index)));
+    setLines((prev) => (prev.length === 1 ? [EMPTY_LINE] : prev.filter((_, i) => i !== index)));
   }
 
   function submit() {
@@ -91,14 +168,28 @@ export function NewSaleForm({
       setError("Pick an item for every line, or remove the empty line.");
       return;
     }
+    if (previewError) {
+      setError(previewError);
+      return;
+    }
     startTransition(async () => {
       try {
-        await recordSale(lines, customer.trim() || null, null);
-        setLines([{ variantId: 0, qty: 1 }]);
+        const result = await recordSale({
+          lines: lines.map((l) => ({ variantId: l.variantId, qty: l.qty, discount: toRequest(l.discount) })),
+          customer: customer.trim() || null,
+          note: null,
+          discount: toRequest(saleDiscount),
+        });
+        if ("error" in result) {
+          setError(result.error);
+          return;
+        }
+        setLines([EMPTY_LINE]);
+        setSaleDiscount(null);
         setCustomer("");
         router.refresh();
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Failed to record sale.");
+      } catch {
+        setError("Failed to record the sale. Please try again.");
       }
     });
   }
@@ -114,6 +205,8 @@ export function NewSaleForm({
           const selected = variantById.get(line.variantId);
           const requestedTotal = requestedByVariant.get(line.variantId) ?? 0;
           const overStock = selected ? requestedTotal > selected.stockQty : false;
+          const computed = previewByLine.get(i);
+          const lineNet = computed ? computed.gross - computed.lineDiscountAmount : null;
           return (
             <div key={i} className="flex flex-wrap items-center gap-2">
               <Combobox
@@ -137,18 +230,33 @@ export function NewSaleForm({
                   overStock ? "border-danger" : "border-border"
                 }`}
               />
-              {selected && (
-                <span className="tnum text-xs text-ink-muted">
-                  {currencySymbol}
-                  {(selected.price * line.qty).toLocaleString()}
+              {line.discount ? (
+                <DiscountField
+                  label={`Discount for line ${i + 1}`}
+                  draft={line.discount}
+                  currencySymbol={currencySymbol}
+                  onChange={(d) => updateLine(i, { discount: d })}
+                  onRemove={() => updateLine(i, { discount: null })}
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => updateLine(i, { discount: { type: "AMOUNT", value: "" } })}
+                  className={LINK}
+                >
+                  Discount
+                </button>
+              )}
+              {computed && lineNet !== null && (
+                <span className="tnum min-w-[4rem] text-right text-xs">
+                  {computed.lineDiscountAmount > 0 && (
+                    <s className="mr-1 text-ink-muted">{money(computed.gross)}</s>
+                  )}
+                  {money(lineNet)}
                 </span>
               )}
               {overStock && <span className="text-xs text-danger">only {selected!.stockQty} available</span>}
-              <button
-                type="button"
-                onClick={() => removeLine(i)}
-                className="text-xs text-ink-muted underline decoration-border underline-offset-2"
-              >
+              <button type="button" onClick={() => removeLine(i)} className={LINK}>
                 Remove
               </button>
             </div>
@@ -163,13 +271,58 @@ export function NewSaleForm({
         </p>
       )}
 
-      <button
-        type="button"
-        onClick={addLine}
-        className="text-sm font-medium text-accent transition-standard hover:opacity-80"
-      >
-        + Add item
-      </button>
+      <div className="flex flex-wrap items-center gap-4">
+        <button
+          type="button"
+          onClick={addLine}
+          className="text-sm font-medium text-accent transition-standard hover:opacity-80"
+        >
+          + Add item
+        </button>
+        {saleDiscount ? (
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-ink-muted">Discount on whole sale</span>
+            <DiscountField
+              label="Sale discount"
+              draft={saleDiscount}
+              currencySymbol={currencySymbol}
+              onChange={setSaleDiscount}
+              onRemove={() => setSaleDiscount(null)}
+            />
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setSaleDiscount({ type: "PERCENT", value: "" })}
+            className="text-sm font-medium text-accent transition-standard hover:opacity-80"
+          >
+            + Discount on whole sale
+          </button>
+        )}
+      </div>
+
+      {previewError && <p className="text-xs text-danger">{previewError}</p>}
+
+      {preview && (lineDiscountTotal > 0 || preview.saleDiscountAmount > 0) && (
+        <dl className="tnum ml-auto w-full max-w-xs space-y-1 text-sm">
+          <div className="flex justify-between text-ink-muted">
+            <dt>Items</dt>
+            <dd>{money(preview.grossTotal)}</dd>
+          </div>
+          {lineDiscountTotal > 0 && (
+            <div className="flex justify-between text-ink-muted">
+              <dt>Item discounts</dt>
+              <dd>−{money(lineDiscountTotal)}</dd>
+            </div>
+          )}
+          {preview.saleDiscountAmount > 0 && (
+            <div className="flex justify-between text-ink-muted">
+              <dt>Sale discount</dt>
+              <dd>−{money(preview.saleDiscountAmount)}</dd>
+            </div>
+          )}
+        </dl>
+      )}
 
       <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
         <Combobox
@@ -182,13 +335,10 @@ export function NewSaleForm({
           className="w-64"
           inputClassName={`${FIELD} border-border`}
         />
-        <span className="tnum text-sm font-medium">
-          Total: {currencySymbol}
-          {total.toLocaleString()}
-        </span>
+        <span className="tnum text-sm font-medium">Total: {money(preview?.totalAmount ?? 0)}</span>
         <button
           type="button"
-          disabled={isPending}
+          disabled={isPending || previewError !== null}
           onClick={submit}
           className="ml-auto rounded-lg bg-accent px-5 py-2 text-sm font-medium text-accent-ink transition-standard hover:opacity-90 disabled:opacity-50"
         >

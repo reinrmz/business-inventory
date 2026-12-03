@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { requireBusinessContext } from "@/lib/auth";
 import { getBusinessTimezone } from "@/lib/settings";
 import { dayRangeFilter, formatDateTimeForCsv } from "@/lib/timezone";
+import { describeDiscount, saleGrossTotal } from "@/lib/sale-math";
 
 function csvEscape(value: string | number) {
   const s = String(value);
@@ -34,16 +35,26 @@ export async function GET(request: Request) {
   });
 
   const rows = [
-    [`Date (${timeZone})`, "Customer", "Items", "Total", "Note"].join(","),
-    ...sales.map((s) =>
-      [
+    [`Date (${timeZone})`, "Customer", "Items", "Before discount", "Discount", "Total", "Note"].join(","),
+    ...sales.map((s) => {
+      const gross = saleGrossTotal(s.items);
+      return [
         csvEscape(formatDateTimeForCsv(s.soldAt, timeZone)),
         csvEscape(s.customer ?? ""),
-        csvEscape(s.items.map((i) => `${i.qty}x ${i.variant.product.name}`).join("; ")),
+        csvEscape(
+          s.items
+            .map((i) => {
+              const off = describeDiscount(i.lineDiscountType, i.lineDiscountInput, "");
+              return `${i.qty}x ${i.variant.product.name}${off ? ` (-${off})` : ""}`;
+            })
+            .join("; "),
+        ),
+        csvEscape(gross),
+        csvEscape(gross - s.totalAmount),
         csvEscape(s.totalAmount),
         csvEscape(s.note ?? ""),
-      ].join(","),
-    ),
+      ].join(",");
+    }),
   ];
 
   const csv = rows.join("\n");

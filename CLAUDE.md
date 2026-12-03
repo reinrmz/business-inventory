@@ -739,7 +739,22 @@ duplicate scan; currency change relabels past amounts without conversion
    `label-card--overflow` so the popup isn't clipped. Verified in a real
    browser (Playwright): filter, keyboard select, disabled click ignored,
    Escape, customer suggestion + free text, empty-line guard, sale saved.
-4. Discount.
+4. ~~Discount.~~ done 2026-12-03. Form sends discounts as typed text
+   (`DiscountRequest`); `parseDiscountRequest` in `sale-math.ts` parses
+   it for both the live preview and the server (empty/0 = none).
+   `recordSaleForBusiness(businessId, { lines, customer, note, discount })`
+   prices via `computeSale` from DB prices and stores type/input/amount
+   on Sale + SaleItem (lineTotal = net after both discounts). User-fixable
+   failures throw `SaleError`; the `recordSale` action returns
+   `{ error }` for those, because Next.js hides thrown server-action
+   messages in production (this also fixes "Not enough stock" being
+   invisible in prod). Sales list shows per-line discount labels and
+   "−X discount" under the total; CSV adds "Before discount" and
+   "Discount" columns. Reporting already used `lineTotal`, so revenue,
+   profit and charts are net of discounts with no change. Verified:
+   server tests (rounding, allocation, rejections leave stock untouched,
+   100% off = 0), browser flow, DB reconcile (header = Σ lines,
+   discountAmount = Σ shares).
 5. Cancel / return.
 6. Payment methods + receivables, then overdue alert.
 7. Uncosted-sales review screen + dashboard warning.
