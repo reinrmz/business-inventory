@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { requireBusinessContext } from "@/lib/auth";
+import { getBusinessTimezone } from "@/lib/settings";
+import { dayRangeFilter, formatDateTimeForCsv } from "@/lib/timezone";
 
 function csvEscape(value: string | number) {
   const s = String(value);
@@ -15,17 +17,14 @@ export async function GET(request: Request) {
   const from = searchParams.get("from") ?? undefined;
   const to = searchParams.get("to") ?? undefined;
 
-  const soldAtFilter: { gte?: Date; lt?: Date } = {};
-  if (from) soldAtFilter.gte = new Date(`${from}T00:00:00`);
-  if (to) {
-    const toDate = new Date(`${to}T00:00:00`);
-    toDate.setDate(toDate.getDate() + 1);
-    soldAtFilter.lt = toDate;
-  }
+  // Same business-timezone day range as the Sales page, so the file always
+  // matches what the owner was looking at.
+  const timeZone = await getBusinessTimezone(businessId);
+  const soldAtFilter = dayRangeFilter(from, to, timeZone);
 
   const where = {
     businessId,
-    ...(from || to ? { soldAt: soldAtFilter } : {}),
+    ...(soldAtFilter.gte || soldAtFilter.lt ? { soldAt: soldAtFilter } : {}),
   };
 
   const sales = await prisma.sale.findMany({
@@ -35,10 +34,10 @@ export async function GET(request: Request) {
   });
 
   const rows = [
-    ["Date", "Customer", "Items", "Total", "Note"].join(","),
+    [`Date (${timeZone})`, "Customer", "Items", "Total", "Note"].join(","),
     ...sales.map((s) =>
       [
-        csvEscape(s.soldAt.toISOString()),
+        csvEscape(formatDateTimeForCsv(s.soldAt, timeZone)),
         csvEscape(s.customer ?? ""),
         csvEscape(s.items.map((i) => `${i.qty}x ${i.variant.product.name}`).join("; ")),
         csvEscape(s.totalAmount),

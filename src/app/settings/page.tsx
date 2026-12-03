@@ -4,8 +4,16 @@ import { getSettings } from "@/lib/settings";
 import { SettingsForm } from "./settings-form";
 import { AttributesSection } from "./attributes-section";
 import { ChangePasswordForm } from "./change-password-form";
+import { supportedTimeZones } from "@/lib/timezone";
 
 export const dynamic = "force-dynamic";
+
+// The runtime's IANA list, plus the saved value in case an older runtime
+// doesn't list it (so the select never silently changes it).
+function timezoneOptions(current: string) {
+  const zones = supportedTimeZones();
+  return zones.includes(current) ? zones : [current, ...zones];
+}
 
 export default async function SettingsPage() {
   const { businessId } = await requireBusinessContext();
@@ -30,7 +38,7 @@ export default async function SettingsPage() {
       </div>
 
       <section className="label-card p-6">
-        <SettingsForm initial={settings} />
+        <SettingsForm initial={settings} timezones={timezoneOptions(settings.timezone)} />
       </section>
 
       <section className="label-card p-6">

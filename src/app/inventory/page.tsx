@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { requireBusinessContext } from "@/lib/auth";
 import { getCurrencySymbol } from "@/lib/currency";
 import { getSettings } from "@/lib/settings";
+import { addDays, todayInZone } from "@/lib/timezone";
 import { InventoryTable } from "./inventory-table";
 import { InventoryFilters } from "./inventory-filters";
 import { SearchBox } from "@/components/search-box";
@@ -23,11 +24,12 @@ export default async function InventoryPage({
 
   const settings = await getSettings(businessId);
 
-  // Today at UTC midnight — expiresAt is stored at UTC midnight, so compare
-  // date-to-date (no time-of-day drift). See updateExpiration in actions.ts.
-  const now = new Date();
-  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const soonCutoff = new Date(todayUtc.getTime() + settings.expirySoonDays * 24 * 60 * 60 * 1000);
+  // expiresAt is a calendar date stored at UTC midnight (see updateExpiration
+  // in actions.ts), so compare against TODAY IN THE BUSINESS TIMEZONE stored
+  // the same way - date-to-date, flipping at the owner's midnight, not UTC's.
+  const today = todayInZone(settings.timezone);
+  const todayUtc = new Date(`${today}T00:00:00.000Z`);
+  const soonCutoff = new Date(`${addDays(today, settings.expirySoonDays)}T00:00:00.000Z`);
 
   // Stock filter: "low" = 1..threshold (has some, running down); "out" = 0.
   const stockWhere =
@@ -127,6 +129,7 @@ export default async function InventoryPage({
           currencySymbol={cur}
           lowStockThreshold={settings.lowStockThreshold}
           expirySoonDays={settings.expirySoonDays}
+          today={today}
           emptyMessage={
             q
               ? `No inventory matches "${q}".`

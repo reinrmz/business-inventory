@@ -1,38 +1,19 @@
 "use client";
 
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import { startOfMonth, startOfWeek, todayInZone } from "@/lib/timezone";
 
-function toDateInputValue(d: Date) {
-  return d.toISOString().slice(0, 10);
-}
-
-function startOfDay(d: Date) {
-  const copy = new Date(d);
-  copy.setHours(0, 0, 0, 0);
-  return copy;
-}
-
-function startOfWeek(d: Date) {
-  const copy = startOfDay(d);
-  const day = copy.getDay(); // 0 = Sunday
-  copy.setDate(copy.getDate() - day);
-  return copy;
-}
-
-function startOfMonth(d: Date) {
-  const copy = startOfDay(d);
-  copy.setDate(1);
-  return copy;
-}
-
-const PRESETS = [
-  { label: "Today", from: (now: Date) => startOfDay(now) },
-  { label: "This week", from: (now: Date) => startOfWeek(now) },
-  { label: "This month", from: (now: Date) => startOfMonth(now) },
+// Presets are calendar dates ("YYYY-MM-DD") counted from TODAY IN THE
+// BUSINESS TIMEZONE. (Previously: browser-local midnight run through
+// toISOString(), which in Manila shifted every preset back one day.)
+const PRESETS: { label: string; from: (today: string) => string | null }[] = [
+  { label: "Today", from: (today) => today },
+  { label: "This week", from: (today) => startOfWeek(today) },
+  { label: "This month", from: (today) => startOfMonth(today) },
   { label: "All time", from: () => null },
 ];
 
-export function DateRangeFilter() {
+export function DateRangeFilter({ timeZone }: { timeZone: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -54,16 +35,12 @@ export function DateRangeFilter() {
   }
 
   function applyPreset(preset: (typeof PRESETS)[number]) {
-    const now = new Date();
-    const fromDate = preset.from(now);
-    applyParams({ from: fromDate ? toDateInputValue(fromDate) : null, to: null });
+    applyParams({ from: preset.from(todayInZone(timeZone)), to: null });
   }
 
   function isPresetActive(preset: (typeof PRESETS)[number]) {
     if (to) return false;
-    const fromDate = preset.from(new Date());
-    const expectedFrom = fromDate ? toDateInputValue(fromDate) : "";
-    return from === expectedFrom;
+    return from === (preset.from(todayInZone(timeZone)) ?? "");
   }
 
   const isCustomRange = !PRESETS.some(isPresetActive);

@@ -11,9 +11,22 @@ import {
   getCurrentUser,
 } from "@/lib/auth";
 import { defaultPaymentMethodsCreate } from "@/lib/business-setup";
+import { DEFAULT_TIMEZONE, isValidTimeZone } from "@/lib/timezone";
 
 const DEMO_EMAIL = "demo@vessel.app";
 const SUPPORTED_CURRENCIES = ["PHP", "USD", "EUR", "GBP"];
+
+// Settings a new business starts with. The timezone comes from the owner's
+// browser (BrowserTimezoneInput); anything missing or invalid falls back to
+// the default, changeable later in Settings.
+function initialSettings(currency: string, formData: FormData) {
+  const submitted = String(formData.get("timezone") ?? "");
+  const timezone = isValidTimeZone(submitted) ? submitted : DEFAULT_TIMEZONE;
+  return [
+    { key: "currency", value: currency },
+    { key: "timezone", value: timezone },
+  ];
+}
 
 export async function signup(formData: FormData): Promise<{ error: string } | void> {
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
@@ -48,7 +61,7 @@ export async function signup(formData: FormData): Promise<{ error: string } | vo
       data: {
         name: businessName, // status defaults to PENDING
         memberships: { create: { userId: user.id } },
-        settings: { create: { key: "currency", value: currency } },
+        settings: { create: initialSettings(currency, formData) },
         paymentMethods: defaultPaymentMethodsCreate(),
       },
     });
@@ -126,7 +139,7 @@ export async function createBusiness(formData: FormData) {
     data: {
       name,
       memberships: { create: { userId: user.id } },
-      settings: { create: { key: "currency", value: currency } },
+      settings: { create: initialSettings(currency, formData) },
       paymentMethods: defaultPaymentMethodsCreate(),
     },
   });

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireBusinessContext, hashPassword, verifyPassword } from "@/lib/auth";
 import { SUPPORTED_CURRENCIES } from "@/lib/settings";
+import { isValidTimeZone } from "@/lib/timezone";
 
 export type SettingsResult = { error?: string; ok?: boolean };
 
@@ -18,6 +19,11 @@ export async function saveSettings(formData: FormData): Promise<SettingsResult> 
 
   if (!SUPPORTED_CURRENCIES.includes(currency)) {
     return { error: "Please choose a valid currency." };
+  }
+
+  const timezone = String(formData.get("timezone") ?? "");
+  if (!isValidTimeZone(timezone)) {
+    return { error: "Please choose a valid timezone." };
   }
 
   const goalMin = goalMinRaw === "" ? 0 : Number(goalMinRaw);
@@ -61,10 +67,16 @@ export async function saveSettings(formData: FormData): Promise<SettingsResult> 
       create: { businessId, key: "expiry_soon_days", value: String(expiryDays) },
       update: { value: String(expiryDays) },
     }),
+    prisma.setting.upsert({
+      where: { businessId_key: { businessId, key: "timezone" } },
+      create: { businessId, key: "timezone", value: timezone },
+      update: { value: timezone },
+    }),
   ]);
 
   revalidatePath("/settings");
   revalidatePath("/inventory");
+  revalidatePath("/sales");
   revalidatePath("/");
   return { ok: true };
 }

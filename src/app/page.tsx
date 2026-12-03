@@ -71,12 +71,12 @@ export default async function DashboardPage({
       prisma.variant.findMany({
         where: { businessId, active: true, ...variantScopeWhere },
       }),
-      getSalesTrend(businessId, "daily", productId, attributeValueId),
-      getSalesTrend(businessId, "weekly", productId, attributeValueId),
+      getSalesTrend(businessId, "daily", settings.timezone, productId, attributeValueId),
+      getSalesTrend(businessId, "weekly", settings.timezone, productId, attributeValueId),
       getTopProducts(businessId, 5, productId, attributeValueId),
       getCategoryBreakdown(businessId, productId, attributeValueId),
       getLowStockVariants(businessId, settings.lowStockThreshold, productId, attributeValueId),
-      getExpiringVariants(businessId, settings.expirySoonDays, productId, attributeValueId),
+      getExpiringVariants(businessId, settings.expirySoonDays, settings.timezone, productId, attributeValueId),
       getAverageOrderValue(businessId, productId, attributeValueId),
       getCostAnalysis(businessId, 5, productId, attributeValueId),
       prisma.product.findMany({

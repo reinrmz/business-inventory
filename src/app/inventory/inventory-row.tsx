@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { updatePricing, adjustStock, getPriceHistory, updateExpiration } from "./actions";
+import { daysBetween, storedCalendarDate } from "@/lib/timezone";
 
 type Variant = {
   id: number;
@@ -13,15 +14,6 @@ type Variant = {
   reorderLevel: number | null;
   expiresAt: Date | null;
 };
-
-// Days from today until `d` (UTC-date compared to UTC-date). Negative = past.
-function daysUntil(d: Date) {
-  const DAY = 24 * 60 * 60 * 1000;
-  const today = new Date();
-  const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
-  const target = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
-  return Math.round((target - todayUtc) / DAY);
-}
 
 // "YYYY-MM-DD" from a Date's UTC parts, for <input type="date"> defaultValue.
 function toDateInput(d: Date) {
@@ -40,6 +32,7 @@ export function InventoryRow({
   currencySymbol,
   lowStockThreshold,
   expirySoonDays,
+  today,
   striped,
   selected,
   onToggleSelect,
@@ -48,6 +41,7 @@ export function InventoryRow({
   currencySymbol: string;
   lowStockThreshold: number;
   expirySoonDays: number;
+  today: string;
   striped: boolean;
   selected: boolean;
   onToggleSelect: (id: number) => void;
@@ -78,7 +72,7 @@ export function InventoryRow({
     variant.stockQty <= lowStockThreshold ||
     (variant.reorderLevel !== null && variant.stockQty <= variant.reorderLevel);
 
-  const expiryDays = variant.expiresAt !== null ? daysUntil(variant.expiresAt) : null;
+  const expiryDays = variant.expiresAt !== null ? daysBetween(today, storedCalendarDate(variant.expiresAt)) : null;
   const expired = expiryDays !== null && expiryDays < 0;
   const expiringSoon = expiryDays !== null && expiryDays >= 0 && expiryDays <= expirySoonDays;
 

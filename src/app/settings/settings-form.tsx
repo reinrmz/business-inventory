@@ -12,6 +12,7 @@ const CURRENCIES = [
 
 export function SettingsForm({
   initial,
+  timezones,
 }: {
   initial: {
     currency: string;
@@ -19,7 +20,9 @@ export function SettingsForm({
     reinvestmentGoalMax: number;
     lowStockThreshold: number;
     expirySoonDays: number;
+    timezone: string;
   };
+  timezones: string[];
 }) {
   const [status, setStatus] = useState<{ error?: string; ok?: boolean }>({});
   const [saving, setSaving] = useState(false);
@@ -43,6 +46,23 @@ export function SettingsForm({
           {CURRENCIES.map((c) => (
             <option key={c.code} value={c.code}>
               {c.label}
+            </option>
+          ))}
+        </select>
+      </Field>
+
+      <Field
+        label="Timezone"
+        hint="Decides when your day starts — for date filters, the sales chart, expiry, and overdue accounts."
+      >
+        <select
+          name="timezone"
+          defaultValue={initial.timezone}
+          className="w-full max-w-xs rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none transition-standard focus:border-accent"
+        >
+          {timezones.map((tz) => (
+            <option key={tz} value={tz}>
+              {tz.replaceAll("_", " ")}
             </option>
           ))}
         </select>

@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { signup } from "../(auth)/actions";
+import { BrowserTimezoneInput } from "@/components/browser-timezone-input";
 
 export function SignupForm() {
   const [error, setError] = useState<string | null>(null);
@@ -19,7 +20,8 @@ export function SignupForm() {
 
   return (
     <form action={submit} className="label-card space-y-3 p-5">
-      {error && <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
+      <BrowserTimezoneInput />
+      {error &&<p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
       <div>
         <label className="mb-1 block text-xs font-medium text-ink-muted">Your name (optional)</label>
         <input

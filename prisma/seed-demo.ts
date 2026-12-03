@@ -65,6 +65,7 @@ export async function seedDemoBusinessData() {
       { businessId, key: "currency", value: "USD" },
       { businessId, key: "reinvestment_goal_min", value: "5000" },
       { businessId, key: "reinvestment_goal_max", value: "8000" },
+      { businessId, key: "timezone", value: "America/New_York" },
     ],
   });
   await ensureDefaultPaymentMethods(businessId);

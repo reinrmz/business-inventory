@@ -6,6 +6,8 @@ import { DateRangeFilter } from "@/components/date-range-filter";
 import { Pagination } from "@/components/pagination";
 import { CustomerCell } from "./customer-cell";
 import { ExportButton } from "./export-button";
+import { getBusinessTimezone } from "@/lib/settings";
+import { dayRangeFilter, formatDateTimeInZone } from "@/lib/timezone";
 
 export const dynamic = "force-dynamic";
 
@@ -20,17 +22,14 @@ export default async function SalesPage({
   const { from, to, page: pageRaw } = await searchParams;
   const page = Math.max(1, Number(pageRaw) || 1);
 
-  const soldAtFilter: { gte?: Date; lt?: Date } = {};
-  if (from) soldAtFilter.gte = new Date(`${from}T00:00:00`);
-  if (to) {
-    const toDate = new Date(`${to}T00:00:00`);
-    toDate.setDate(toDate.getDate() + 1); // inclusive of the whole "to" day
-    soldAtFilter.lt = toDate;
-  }
+  // from/to are calendar dates in the BUSINESS timezone; the range covers
+  // whole local days, inclusive of `to` (not the server's UTC days).
+  const timeZone = await getBusinessTimezone(businessId);
+  const soldAtFilter = dayRangeFilter(from, to, timeZone);
 
   const where = {
     businessId,
-    ...(from || to ? { soldAt: soldAtFilter } : {}),
+    ...(soldAtFilter.gte || soldAtFilter.lt ? { soldAt: soldAtFilter } : {}),
   };
 
   const [variants, sales, totalCount, cur] = await Promise.all([
@@ -80,7 +79,7 @@ export default async function SalesPage({
             Sales <span className="text-ink-muted font-normal">({totalCount})</span>
           </h2>
           <div className="flex items-center gap-2">
-            <DateRangeFilter />
+            <DateRangeFilter timeZone={timeZone} />
             <ExportButton />
           </div>
         </div>
@@ -96,7 +95,7 @@ export default async function SalesPage({
           <tbody>
             {sales.map((s) => (
               <tr key={s.id} className="border-b border-border last:border-0 even:bg-surface-alt">
-                <td className="px-5 py-3 text-ink-muted">{s.soldAt.toLocaleString()}</td>
+                <td className="px-5 py-3 text-ink-muted">{formatDateTimeInZone(s.soldAt, timeZone)}</td>
                 <td className="px-5 py-3">
                   <CustomerCell saleId={s.id} customer={s.customer} />
                 </td>

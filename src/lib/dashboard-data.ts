@@ -8,6 +8,16 @@ import {
   marginPct as computeMarginPct,
   type SaleLineForReporting,
 } from "./sale-math";
+import {
+  addDays,
+  calendarDateInZone,
+  daysBetween,
+  formatYmdShort,
+  startOfDayInZone,
+  startOfWeek,
+  storedCalendarDate,
+  todayInZone,
+} from "./timezone";
 
 // The SaleItem columns every revenue/profit calculation needs - select these
 // and hand the rows to summarizeSaleLines / the sale-math helpers rather
@@ -66,22 +76,8 @@ export function summarizeSaleLines(lines: SaleLineForReporting[]): SaleLineSumma
   return summary;
 }
 
-export type TrendPoint = { label: string; date: Date; revenue: number };
-
-function startOfDay(d: Date) {
-  const copy = new Date(d);
-  copy.setHours(0, 0, 0, 0);
-  return copy;
-}
-
-function startOfWeek(d: Date) {
-  const copy = startOfDay(d);
-  copy.setDate(copy.getDate() - copy.getDay());
-  return copy;
-}
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
+// One calendar day ("YYYY-MM-DD", business timezone) or week (its Sunday).
+export type TrendPoint = { label: string; day: string; revenue: number };
 // Shared scope filter: productId narrows to one product, attributeValueId
 // narrows to variants carrying that attribute value (e.g. "50 ML") across
 // whichever product(s) have it - the two compose with AND when both are set.
@@ -97,57 +93,57 @@ function saleItemScopeWhere(productId?: number, attributeValueId?: number) {
   return { variant: variantScopeWhere(productId, attributeValueId) };
 }
 
-// Daily (last 30 days) or weekly (last 12 weeks) revenue trend. SQLite has no
-// clean DATE_TRUNC via Prisma, so we fetch raw sale_items in range and bucket
-// in JS - fine at this data scale (a few hundred rows per business).
+// Daily (last 30 days) or weekly (last 12 weeks) revenue trend, bucketed by
+// CALENDAR day/week in the business timezone (CLAUDE.md section 11,
+// decision 6) - not server-local midnights stepped by fixed 24h, which
+// mis-bucketed sales on Vercel (UTC) and across DST. SQLite has no clean
+// DATE_TRUNC via Prisma, so rows are fetched in range and bucketed in JS -
+// fine at this data scale (a few hundred rows per business).
 export async function getSalesTrend(
   businessId: number,
   granularity: "daily" | "weekly",
+  timeZone: string,
   productId?: number,
   attributeValueId?: number,
 ) {
-  const now = new Date();
+  const today = todayInZone(timeZone);
   const bucketCount = granularity === "daily" ? 30 : 12;
-  const bucketStart = granularity === "daily" ? startOfDay : startOfWeek;
-  const bucketMs = granularity === "daily" ? DAY_MS : DAY_MS * 7;
+  const stepDays = granularity === "daily" ? 1 : 7;
+  const bucketOf = (ymd: string) => (granularity === "daily" ? ymd : startOfWeek(ymd));
 
-  const rangeStart = new Date(bucketStart(now).getTime() - (bucketCount - 1) * bucketMs);
+  const lastBucket = bucketOf(today);
+  const firstBucket = addDays(lastBucket, -(bucketCount - 1) * stepDays);
 
   const items = await prisma.saleItem.findMany({
     where: {
       businessId,
-      sale: { soldAt: { gte: rangeStart } },
+      sale: { soldAt: { gte: startOfDayInZone(firstBucket, timeZone) } },
       ...saleItemScopeWhere(productId, attributeValueId),
     },
     select: { lineTotal: true, sale: { select: { soldAt: true } } },
   });
 
-  const buckets = new Map<number, number>();
+  const buckets = new Map<string, number>();
   for (let i = 0; i < bucketCount; i++) {
-    buckets.set(bucketStart(now).getTime() - i * bucketMs, 0);
+    buckets.set(addDays(firstBucket, i * stepDays), 0);
   }
 
   for (const item of items) {
-    const key = bucketStart(item.sale.soldAt).getTime();
+    const key = bucketOf(calendarDateInZone(item.sale.soldAt, timeZone));
     if (buckets.has(key)) {
       buckets.set(key, (buckets.get(key) ?? 0) + item.lineTotal);
     }
   }
 
-  const points: TrendPoint[] = [...buckets.entries()]
-    .sort(([a], [b]) => a - b)
-    .map(([time, revenue]) => {
-      const date = new Date(time);
-      const label =
-        granularity === "daily"
-          ? date.toLocaleDateString(undefined, { month: "short", day: "numeric" })
-          : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-      return { label, date, revenue };
-    });
+  // Map preserves insertion order, which is already oldest -> newest.
+  const points: TrendPoint[] = [...buckets.entries()].map(([day, revenue]) => ({
+    label: formatYmdShort(day),
+    day,
+    revenue,
+  }));
 
   return points;
 }
-
 export type ProductRevenue = { productId: number; productName: string; revenue: number; qty: number };
 
 export async function getTopProducts(
@@ -262,7 +258,8 @@ export type ExpiringVariant = {
 // (stockQty > 0) - an out-of-stock expired variant needs no action.
 export async function getExpiringVariants(
   businessId: number,
-  withinDays = 7,
+  withinDays: number,
+  timeZone: string,
   productId?: number,
   attributeValueId?: number,
 ) {
@@ -280,15 +277,14 @@ export async function getExpiringVariants(
     },
   });
 
-  const DAY = 24 * 60 * 60 * 1000;
-  const now = new Date();
-  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  // Expiry is a calendar date (stored at UTC midnight); "today" is today in
+  // the business timezone, so the countdown flips at the owner's midnight.
+  const today = todayInZone(timeZone);
 
   return variants
     .map((v) => {
       const e = v.expiresAt as Date;
-      const target = Date.UTC(e.getUTCFullYear(), e.getUTCMonth(), e.getUTCDate());
-      const days = Math.round((target - todayUtc) / DAY);
+      const days = daysBetween(today, storedCalendarDate(e));
       return {
         id: v.id,
         productName: v.product.name,

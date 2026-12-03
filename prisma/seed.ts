@@ -90,6 +90,11 @@ async function ensureFragrenzBusinessAndAdmin() {
   }
 
   await ensureDefaultPaymentMethods(business.id);
+  await prisma.setting.upsert({
+    where: { businessId_key: { businessId: business.id, key: "timezone" } },
+    update: {},
+    create: { businessId: business.id, key: "timezone", value: "Asia/Manila" },
+  });
 
   return business.id;
 }

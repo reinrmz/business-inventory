@@ -20,12 +20,15 @@ export function InventoryTable({
   currencySymbol,
   lowStockThreshold,
   expirySoonDays,
+  today,
   emptyMessage,
 }: {
   variants: Variant[];
   currencySymbol: string;
   lowStockThreshold: number;
   expirySoonDays: number;
+  /** today's date (YYYY-MM-DD) in the business timezone */
+  today: string;
   emptyMessage: string;
 }) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -113,6 +116,7 @@ export function InventoryTable({
               currencySymbol={currencySymbol}
               lowStockThreshold={lowStockThreshold}
               expirySoonDays={expirySoonDays}
+              today={today}
               variant={v}
               selected={selected.has(v.id)}
               onToggleSelect={toggleOne}

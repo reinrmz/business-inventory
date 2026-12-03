@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { createBusiness } from "../../(auth)/actions";
+import { BrowserTimezoneInput } from "@/components/browser-timezone-input";
 
 export default async function NewBusinessPage() {
   const { user, reason } = await getCurrentUser();
@@ -19,6 +20,7 @@ export default async function NewBusinessPage() {
       </div>
 
       <form action={createBusiness} className="label-card space-y-3 p-5">
+        <BrowserTimezoneInput />
         <div>
           <label className="mb-1 block text-xs font-medium text-ink-muted">Business name</label>
           <input

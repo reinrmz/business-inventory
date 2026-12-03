@@ -716,7 +716,18 @@ duplicate scan; currency change relabels past amounts without conversion
    Verified: revenue identical; profit −3,570 Fragrenz / −5 demo (exactly
    the uncosted lines); cost analysis matches the tile; fresh DB migrates
    + seeds cleanly; demo reset works with the new tables.
-2. Business timezone setting + date boundary fixes.
+2. ~~Business timezone setting + date boundary fixes.~~ done 2026-12-03.
+   `src/lib/timezone.ts` (pure Intl, DST-safe, unit-tested): calendar
+   dates are "YYYY-MM-DD" strings in the business zone; only edges become
+   instants (`startOfDayInZone`, `dayRangeFilter`). Setting key `timezone`
+   (default `Asia/Manila`; Settings picker; new businesses take the
+   browser's zone via `BrowserTimezoneInput`; demo = America/New_York).
+   Applied to: Sales list/CSV date filter + displayed times (CSV header
+   names the zone), date presets, dashboard trend buckets, expiry
+   countdown (dashboard panel, Inventory filter + rows). Verified with the
+   dev server running under `TZ=UTC` (Vercel's zone): a 00:30-Manila sale
+   lands in "Today", the right trend bucket, and the CSV — the old code
+   dropped it.
 3. Searchable picker.
 4. Discount.
 5. Cancel / return.
