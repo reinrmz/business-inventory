@@ -4,8 +4,14 @@ type ProductMargin = {
   revenue: number;
   cost: number;
   profit: number;
-  marginPct: number;
+  marginPct: number | null;
 };
+
+// Margin is undefined at zero revenue (e.g. only free items): show a dash,
+// not a misleading 0%.
+function formatMargin(pct: number | null) {
+  return pct === null ? "—" : `${pct.toFixed(0)}%`;
+}
 
 export function CostAnalysisChart({
   products,
@@ -21,7 +27,7 @@ export function CostAnalysisChart({
   revenue: number;
   cost: number;
   profit: number;
-  marginPct: number;
+  marginPct: number | null;
   costedLineCount: number;
   totalLineCount: number;
   currencySymbol: string;
@@ -44,7 +50,7 @@ export function CostAnalysisChart({
     <section className="label-card p-5">
       <div className="mb-4 flex items-baseline justify-between gap-2">
         <h2 className="font-display text-lg font-bold">Price &amp; cost analysis</h2>
-        <span className="tnum text-sm text-ink-muted">{marginPct.toFixed(0)}% overall margin</span>
+        <span className="tnum text-sm text-ink-muted">{formatMargin(marginPct)} overall margin</span>
       </div>
 
       <div className="mb-4 grid grid-cols-3 gap-3 text-sm">
@@ -81,7 +87,7 @@ export function CostAnalysisChart({
                 <span className="truncate font-medium">{p.productName}</span>
                 <span className="tnum shrink-0 text-ink-muted">
                   {currencySymbol}
-                  {p.profit.toLocaleString()} profit · {p.marginPct.toFixed(0)}% margin
+                  {p.profit.toLocaleString()} profit · {formatMargin(p.marginPct)} margin
                 </span>
               </div>
               <div className="h-4 overflow-hidden rounded-full bg-bg" style={{ width: `${totalWidthPct}%` }}>

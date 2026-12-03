@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import bcrypt from "bcryptjs";
 import { prisma } from "../src/lib/prisma";
+import { ensureDefaultPaymentMethods } from "../src/lib/business-setup";
 
 const FRAGRENZ_BUSINESS_NAME = "Fragrenz";
 const ADMIN_EMAIL = "admin@fragrenz.local";
@@ -87,6 +88,8 @@ async function ensureFragrenzBusinessAndAdmin() {
   if (!membership) {
     await prisma.membership.create({ data: { userId: admin.id, businessId: business.id } });
   }
+
+  await ensureDefaultPaymentMethods(business.id);
 
   return business.id;
 }
@@ -220,10 +223,16 @@ async function main() {
 
   if (openingLines.length > 0) {
     const totalAmount = openingLines.reduce((sum, l) => sum + l.lineTotal, 0);
+    const importedAt = new Date();
     await prisma.sale.create({
       data: {
         businessId,
         note: "Opening balance (migrated from SALES AND INVENTORY.xlsx)",
+        // Its stock was never deducted (INVENTORY sheet = on-hand), so it
+        // must never be returned/cancelled. Paid in full, method unknown.
+        isOpeningBalance: true,
+        soldAt: importedAt,
+        paidAt: importedAt,
         totalAmount,
         items: { create: openingLines },
       },

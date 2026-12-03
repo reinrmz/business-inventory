@@ -72,12 +72,19 @@ export async function recordSaleForBusiness(
       };
     });
 
+    // Until the payment UI lands (§11 build step 6), every sale is recorded
+    // as paid on the spot with no method - the same meaning sales had before
+    // batch 2. paidAt MUST be set: null now means "receivable / unpaid".
+    // soldAt and paidAt come from one instant so they compare equal.
+    const now = new Date();
     const sale = await tx.sale.create({
       data: {
         businessId,
         customer: customer || null,
         note: note || null,
         totalAmount,
+        soldAt: now,
+        paidAt: now,
         items: { create: itemsData },
       },
     });

@@ -10,6 +10,8 @@ import {
   getExpiringVariants,
   getAverageOrderValue,
   getCostAnalysis,
+  summarizeSaleLines,
+  REPORTING_LINE_SELECT,
 } from "@/lib/dashboard-data";
 import { SalesTrendChart } from "@/components/sales-trend-chart";
 import { TopProductsChart } from "@/components/top-products-chart";
@@ -64,6 +66,7 @@ export default async function DashboardPage({
     await Promise.all([
       prisma.saleItem.findMany({
         where: { businessId, ...saleItemScopeWhere },
+        select: REPORTING_LINE_SELECT,
       }),
       prisma.variant.findMany({
         where: { businessId, active: true, ...variantScopeWhere },
@@ -99,11 +102,11 @@ export default async function DashboardPage({
   const goalMin = settings.reinvestmentGoalMin;
   const goalMax = settings.reinvestmentGoalMax;
 
-  const revenue = saleItems.reduce((sum, i) => sum + i.lineTotal, 0);
-  const profit = saleItems.reduce(
-    (sum, i) => sum + (i.unitPrice - (i.unitCost ?? 0)) * i.qty,
-    0,
-  );
+  // One profit definition for the tile, the goal bar, and cost analysis:
+  // lines with no known cost are excluded, not counted as 100% margin.
+  const lineSummary = summarizeSaleLines(saleItems);
+  const revenue = lineSummary.revenue;
+  const profit = lineSummary.profit;
   const stockValue = activeVariants.reduce((sum, v) => sum + v.stockQty * v.price, 0);
 
   const attributeValueOptions = allAttributeValues.map((av) => ({
@@ -113,7 +116,9 @@ export default async function DashboardPage({
     productIds: [...new Set(av.variantLinks.map((l) => l.variant.productId))],
   }));
 
-  const goalProgress = goalMax > 0 ? Math.min(100, Math.round((profit / goalMax) * 100)) : 0;
+  // Profit can be negative (e.g. free items with a cost); the bar width is
+  // clamped to 0-100%, while the text below still shows the real figure.
+  const goalProgress = goalMax > 0 ? Math.max(0, Math.min(100, Math.round((profit / goalMax) * 100))) : 0;
   const isFiltered = Boolean(productId || attributeValueId);
   const selectedProductName = productId ? allProducts.find((p) => p.id === productId)?.name : undefined;
   const selectedAttrValueLabel = attributeValueId
@@ -156,7 +161,16 @@ export default async function DashboardPage({
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Revenue" value={`${cur}${revenue.toLocaleString()}`} sub={currency} />
-        <StatCard label="Profit" value={`${cur}${profit.toLocaleString()}`} gold />
+        <StatCard
+          label="Profit"
+          value={`${cur}${profit.toLocaleString()}`}
+          sub={
+            lineSummary.pendingReviewCount > 0
+              ? `Excludes ${cur}${lineSummary.pendingReviewRevenue.toLocaleString()} in sales with no cost`
+              : undefined
+          }
+          gold
+        />
         <StatCard label="Stock value" value={`${cur}${stockValue.toLocaleString()}`} />
         <StatCard label="Avg order value" value={`${cur}${avgOrderValue.toLocaleString()}`} />
       </div>

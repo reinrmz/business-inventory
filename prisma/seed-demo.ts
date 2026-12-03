@@ -5,6 +5,7 @@
 import "dotenv/config";
 import bcrypt from "bcryptjs";
 import { prisma } from "../src/lib/prisma";
+import { ensureDefaultPaymentMethods } from "../src/lib/business-setup";
 
 export const DEMO_EMAIL = "demo@vessel.app";
 export const DEMO_PASSWORD = "demodemo";
@@ -38,8 +39,12 @@ async function ensureDemoUserAndBusiness() {
 
 async function clearBusinessData(businessId: number) {
   // Order matters - delete children before parents to satisfy FK constraints.
+  // Return events reference both sale items and stock adjustments, so they
+  // go first; payment methods go after the sales that point at them.
+  await prisma.saleItemVoid.deleteMany({ where: { businessId } });
   await prisma.saleItem.deleteMany({ where: { businessId } });
   await prisma.sale.deleteMany({ where: { businessId } });
+  await prisma.paymentMethod.deleteMany({ where: { businessId } });
   await prisma.priceHistory.deleteMany({ where: { businessId } });
   await prisma.stockAdjustment.deleteMany({ where: { businessId } });
   await prisma.variantAttribute.deleteMany({ where: { businessId } });
@@ -62,6 +67,7 @@ export async function seedDemoBusinessData() {
       { businessId, key: "reinvestment_goal_max", value: "8000" },
     ],
   });
+  await ensureDefaultPaymentMethods(businessId);
 
   const category = await prisma.category.create({
     data: { businessId, name: "Candles" },
@@ -111,11 +117,17 @@ export async function seedDemoBusinessData() {
     }
   }
 
+  // The stock figures above are on-hand AFTER this sale (it doesn't
+  // decrement them), so returning it adds the 2 units back on top - the
+  // same as a real sale followed by a return.
   if (firstVariantId !== null) {
+    const now = new Date();
     await prisma.sale.create({
       data: {
         businessId,
         note: "Demo sale",
+        soldAt: now,
+        paidAt: now,
         totalAmount: firstVariantPrice * 2,
         items: {
           create: [

@@ -27,20 +27,20 @@ enum BusinessStatus {
 }
 
 model User {
-  id           Int        @id @default(autoincrement())
-  email        String     @unique
-  passwordHash String
-  name         String?
-  status       UserStatus @default(PENDING)
-  isAdmin      Boolean    @default(false)
-  approvedAt   DateTime?
-  approvedById Int?
-  approvedBy   User?      @relation("UserApprovals", fields: [approvedById], references: [id])
-  approvedUsers User[]    @relation("UserApprovals")
-  approvedBusinesses Business[] @relation("BusinessApprovals")
-  createdAt    DateTime   @default(now())
-  memberships  Membership[]
-  sessions     Session[]
+  id                 Int          @id @default(autoincrement())
+  email              String       @unique
+  passwordHash       String
+  name               String?
+  status             UserStatus   @default(PENDING)
+  isAdmin            Boolean      @default(false)
+  approvedAt         DateTime?
+  approvedById       Int?
+  approvedBy         User?        @relation("UserApprovals", fields: [approvedById], references: [id])
+  approvedUsers      User[]       @relation("UserApprovals")
+  approvedBusinesses Business[]   @relation("BusinessApprovals")
+  createdAt          DateTime     @default(now())
+  memberships        Membership[]
+  sessions           Session[]
 }
 
 model Business {
@@ -53,17 +53,19 @@ model Business {
   createdAt    DateTime       @default(now())
   memberships  Membership[]
 
-  categories       Category[]
-  products         Product[]
-  attributes       Attribute[]
-  attributeValues  AttributeValue[]
-  variants         Variant[]
+  categories        Category[]
+  products          Product[]
+  attributes        Attribute[]
+  attributeValues   AttributeValue[]
+  variants          Variant[]
   variantAttributes VariantAttribute[]
-  sales            Sale[]
-  saleItems        SaleItem[]
-  priceHistory     PriceHistory[]
-  stockAdjustments StockAdjustment[]
-  settings         Setting[]
+  sales             Sale[]
+  saleItems         SaleItem[]
+  priceHistory      PriceHistory[]
+  stockAdjustments  StockAdjustment[]
+  settings          Setting[]
+  paymentMethods    PaymentMethod[]
+  saleItemVoids     SaleItemVoid[]
 }
 
 model Membership {
@@ -157,35 +159,95 @@ model VariantAttribute {
   @@id([variantId, attributeValueId])
 }
 
+// Batch 2 money fields (CLAUDE.md section 11). totalAmount is the original
+// invoice (sum of discounted lineTotal) and never changes; returns are
+// tracked on SaleItem. All rules live in src/lib/sale-math.ts.
 model Sale {
-  id          Int        @id @default(autoincrement())
-  businessId  Int
-  business    Business   @relation(fields: [businessId], references: [id])
-  soldAt      DateTime   @default(now())
-  customer    String?
-  totalAmount Int
-  note        String?
-  items       SaleItem[]
+  id               Int            @id @default(autoincrement())
+  businessId       Int
+  business         Business       @relation(fields: [businessId], references: [id])
+  soldAt           DateTime       @default(now())
+  customer         String?
+  totalAmount      Int
+  note             String?
+  // Sale-level discount: type "AMOUNT" | "PERCENT"; input is the whole
+  // amount or basis points as typed; discountAmount is the resolved amount.
+  discountType     String?
+  discountInput    Int?
+  discountAmount   Int            @default(0)
+  // null = accounts receivable (unpaid).
+  paidAt           DateTime?
+  paymentMethodId  Int?
+  paymentMethod    PaymentMethod? @relation(fields: [paymentMethodId], references: [id])
+  // The Excel opening-balance import: its stock was never deducted, so it
+  // can't be returned or cancelled.
+  isOpeningBalance Boolean        @default(false)
+  items            SaleItem[]
 }
 
 model SaleItem {
   id         Int      @id @default(autoincrement())
   businessId Int
-  business   Business  @relation(fields: [businessId], references: [id])
+  business   Business @relation(fields: [businessId], references: [id])
   saleId     Int
   sale       Sale     @relation(fields: [saleId], references: [id])
   variantId  Int
   variant    Variant  @relation(fields: [variantId], references: [id])
   qty        Int
   unitPrice  Int
+  // Sale-time cost snapshot - never overwritten (see reviewedUnitCost).
   unitCost   Int?
+  // Net of all discounts: qty x unitPrice - lineDiscountAmount - saleDiscountShare.
   lineTotal  Int
+
+  lineDiscountType   String?
+  lineDiscountInput  Int?
+  lineDiscountAmount Int            @default(0)
+  saleDiscountShare  Int            @default(0)
+  // Running totals of returns; SaleItemVoid holds the individual events.
+  voidedQty          Int            @default(0)
+  voidedAmount       Int            @default(0)
+  // Cost review for lines sold without a cost (unitCost null).
+  reviewedUnitCost   Int?
+  costReviewedAt     DateTime?
+  costExcluded       Boolean        @default(false)
+  voids              SaleItemVoid[]
+}
+
+// One return event (part or all of a line). requestId makes a retried
+// request idempotent.
+model SaleItemVoid {
+  id                Int              @id @default(autoincrement())
+  businessId        Int
+  business          Business         @relation(fields: [businessId], references: [id])
+  saleItemId        Int
+  saleItem          SaleItem         @relation(fields: [saleItemId], references: [id])
+  qty               Int
+  amount            Int
+  restocked         Boolean
+  reason            String?
+  requestId         String           @unique
+  stockAdjustmentId Int?             @unique
+  stockAdjustment   StockAdjustment? @relation(fields: [stockAdjustmentId], references: [id])
+  createdAt         DateTime         @default(now())
+}
+
+// Per-business payment methods (defaults: Cash, GCash, Bank, QRPh).
+// Archived via active=false so past sales keep their link.
+model PaymentMethod {
+  id         Int      @id @default(autoincrement())
+  businessId Int
+  business   Business @relation(fields: [businessId], references: [id])
+  name       String
+  active     Boolean  @default(true)
+  sortOrder  Int      @default(0)
+  sales      Sale[]
 }
 
 model PriceHistory {
   id         Int      @id @default(autoincrement())
   businessId Int
-  business   Business  @relation(fields: [businessId], references: [id])
+  business   Business @relation(fields: [businessId], references: [id])
   variantId  Int
   variant    Variant  @relation(fields: [variantId], references: [id])
   price      Int
@@ -195,21 +257,22 @@ model PriceHistory {
 }
 
 model StockAdjustment {
-  id         Int      @id @default(autoincrement())
-  businessId Int
-  business   Business  @relation(fields: [businessId], references: [id])
-  variantId  Int
-  variant    Variant  @relation(fields: [variantId], references: [id])
-  delta      Int
-  reason     String
-  createdAt  DateTime @default(now())
-  note       String?
+  id           Int           @id @default(autoincrement())
+  businessId   Int
+  business     Business      @relation(fields: [businessId], references: [id])
+  variantId    Int
+  variant      Variant       @relation(fields: [variantId], references: [id])
+  delta        Int
+  reason       String
+  createdAt    DateTime      @default(now())
+  note         String?
+  saleItemVoid SaleItemVoid?
 }
 
 model Setting {
-  id         Int       @id @default(autoincrement())
+  id         Int      @id @default(autoincrement())
   businessId Int
-  business   Business  @relation(fields: [businessId], references: [id])
+  business   Business @relation(fields: [businessId], references: [id])
   key        String
   value      String
 

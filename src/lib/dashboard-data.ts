@@ -1,4 +1,70 @@
 import { prisma } from "./prisma";
+import {
+  effectiveUnitCost,
+  lineCurrentRevenue,
+  lineNeedsCostReview,
+  lineProfit,
+  lineRetainedQty,
+  marginPct as computeMarginPct,
+  type SaleLineForReporting,
+} from "./sale-math";
+
+// The SaleItem columns every revenue/profit calculation needs - select these
+// and hand the rows to summarizeSaleLines / the sale-math helpers rather
+// than summing lineTotal or (unitPrice - unitCost) directly.
+export const REPORTING_LINE_SELECT = {
+  qty: true,
+  lineTotal: true,
+  unitCost: true,
+  voidedQty: true,
+  voidedAmount: true,
+  reviewedUnitCost: true,
+  costExcluded: true,
+} as const;
+
+export type SaleLineSummary = {
+  /** current revenue of every line (net of discounts and returns) */
+  revenue: number;
+  /** profit of lines with a known cost that aren't excluded */
+  profit: number;
+  /** revenue and cost of just those profit-eligible lines */
+  costedRevenue: number;
+  cost: number;
+  costedLineCount: number;
+  /** lines with no cost yet that still need review, and their revenue */
+  pendingReviewCount: number;
+  pendingReviewRevenue: number;
+};
+
+// The one profit definition (CLAUDE.md section 11): lines with no known cost
+// are left out of profit instead of being counted as 100% margin.
+export function summarizeSaleLines(lines: SaleLineForReporting[]): SaleLineSummary {
+  const summary: SaleLineSummary = {
+    revenue: 0,
+    profit: 0,
+    costedRevenue: 0,
+    cost: 0,
+    costedLineCount: 0,
+    pendingReviewCount: 0,
+    pendingReviewRevenue: 0,
+  };
+  for (const line of lines) {
+    const revenue = lineCurrentRevenue(line);
+    summary.revenue += revenue;
+    const profit = lineProfit(line);
+    if (profit !== null) {
+      summary.profit += profit;
+      summary.costedRevenue += revenue;
+      summary.cost += (effectiveUnitCost(line) ?? 0) * lineRetainedQty(line);
+      summary.costedLineCount += 1;
+    }
+    if (lineNeedsCostReview(line)) {
+      summary.pendingReviewCount += 1;
+      summary.pendingReviewRevenue += revenue;
+    }
+  }
+  return summary;
+}
 
 export type TrendPoint = { label: string; date: Date; revenue: number };
 
@@ -259,7 +325,7 @@ export type ProductMargin = {
   revenue: number;
   cost: number;
   profit: number;
-  marginPct: number; // profit / revenue, 0-100
+  marginPct: number | null; // profit / revenue x 100; null when revenue is 0
 };
 
 export type CostAnalysis = {
@@ -267,16 +333,16 @@ export type CostAnalysis = {
   revenue: number;
   cost: number;
   profit: number;
-  marginPct: number;
+  marginPct: number | null;
   costedLineCount: number;
   totalLineCount: number;
 };
 
-// Margin analysis per product, using only sale_items with a captured unit_cost
-// (unitCost is null for lines sold before cost was ever set - e.g. the Excel
-// opening-balance import had no historical cost data). Products with zero
-// costed lines are excluded from the per-product breakdown; costedLineCount vs
-// totalLineCount lets the UI disclose how much of revenue this actually covers.
+// Margin analysis per product over profit-eligible lines only: a known cost
+// (sale-time snapshot, or one set later in cost review) and not excluded.
+// Lines with no cost - e.g. the Excel opening-balance import - stay out;
+// costedLineCount vs totalLineCount lets the UI disclose the coverage. Uses
+// summarizeSaleLines, so the totals here always match the dashboard tile.
 export async function getCostAnalysis(
   businessId: number,
   limit = 5,
@@ -286,53 +352,42 @@ export async function getCostAnalysis(
   const items = await prisma.saleItem.findMany({
     where: { businessId, ...saleItemScopeWhere(productId, attributeValueId) },
     select: {
-      lineTotal: true,
-      qty: true,
-      unitPrice: true,
-      unitCost: true,
+      ...REPORTING_LINE_SELECT,
       variant: { select: { product: { select: { id: true, name: true } } } },
     },
   });
 
-  const totalLineCount = items.length;
-  const costed = items.filter((i) => i.unitCost !== null);
-  const costedLineCount = costed.length;
-
-  const byProduct = new Map<number, { productName: string; revenue: number; cost: number }>();
-  for (const item of costed) {
+  const byProduct = new Map<number, { productName: string; lines: typeof items }>();
+  for (const item of items) {
     const { id, name } = item.variant.product;
-    const entry = byProduct.get(id) ?? { productName: name, revenue: 0, cost: 0 };
-    entry.revenue += item.lineTotal;
-    entry.cost += (item.unitCost ?? 0) * item.qty;
+    const entry = byProduct.get(id) ?? { productName: name, lines: [] };
+    entry.lines.push(item);
     byProduct.set(id, entry);
   }
 
   const products: ProductMargin[] = [...byProduct.entries()]
-    .map(([productId, v]) => {
-      const profit = v.revenue - v.cost;
-      return {
-        productId,
-        productName: v.productName,
-        revenue: v.revenue,
-        cost: v.cost,
-        profit,
-        marginPct: v.revenue > 0 ? (profit / v.revenue) * 100 : 0,
-      };
-    })
-    .sort((a, b) => b.revenue - a.revenue)
-    .slice(0, limit);
+    .map(([productId, { productName, lines }]) => ({ productId, productName, s: summarizeSaleLines(lines) }))
+    .filter(({ s }) => s.costedLineCount > 0) // products with no costed lines are left out
+    .sort((a, b) => b.s.costedRevenue - a.s.costedRevenue)
+    .slice(0, limit)
+    .map(({ productId, productName, s }) => ({
+      productId,
+      productName,
+      revenue: s.costedRevenue,
+      cost: s.cost,
+      profit: s.profit,
+      marginPct: computeMarginPct(s.costedRevenue, s.profit),
+    }));
 
-  const revenue = costed.reduce((sum, i) => sum + i.lineTotal, 0);
-  const cost = costed.reduce((sum, i) => sum + (i.unitCost ?? 0) * i.qty, 0);
-  const profit = revenue - cost;
+  const total = summarizeSaleLines(items);
 
   return {
     products,
-    revenue,
-    cost,
-    profit,
-    marginPct: revenue > 0 ? (profit / revenue) * 100 : 0,
-    costedLineCount,
-    totalLineCount,
+    revenue: total.costedRevenue,
+    cost: total.cost,
+    profit: total.profit,
+    marginPct: computeMarginPct(total.costedRevenue, total.profit),
+    costedLineCount: total.costedLineCount,
+    totalLineCount: items.length,
   };
 }

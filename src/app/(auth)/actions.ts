@@ -10,6 +10,7 @@ import {
   setActiveBusiness,
   getCurrentUser,
 } from "@/lib/auth";
+import { defaultPaymentMethodsCreate } from "@/lib/business-setup";
 
 const DEMO_EMAIL = "demo@vessel.app";
 const SUPPORTED_CURRENCIES = ["PHP", "USD", "EUR", "GBP"];
@@ -35,22 +36,22 @@ export async function signup(formData: FormData): Promise<{ error: string } | vo
 
   const passwordHash = await hashPassword(password);
 
-  const user = await prisma.user.create({
-    data: { email, passwordHash, name },
-    // status defaults to PENDING - see CLAUDE.md section 9
-  });
+  // One transaction: a failure partway through must not leave a user
+  // without a business, or a business without its settings/payment methods.
+  await prisma.$transaction(async (tx) => {
+    const user = await tx.user.create({
+      data: { email, passwordHash, name },
+      // status defaults to PENDING - see CLAUDE.md section 9
+    });
 
-  const business = await prisma.business.create({
-    data: { name: businessName },
-    // status defaults to PENDING
-  });
-
-  await prisma.membership.create({
-    data: { userId: user.id, businessId: business.id },
-  });
-
-  await prisma.setting.create({
-    data: { businessId: business.id, key: "currency", value: currency },
+    await tx.business.create({
+      data: {
+        name: businessName, // status defaults to PENDING
+        memberships: { create: { userId: user.id } },
+        settings: { create: { key: "currency", value: currency } },
+        paymentMethods: defaultPaymentMethodsCreate(),
+      },
+    });
   });
 
   redirect("/pending-approval?reason=pending");
@@ -119,10 +120,15 @@ export async function createBusiness(formData: FormData) {
     throw new Error("Please choose a valid currency.");
   }
 
-  const business = await prisma.business.create({ data: { name } });
-  await prisma.membership.create({ data: { userId: user.id, businessId: business.id } });
-  await prisma.setting.create({
-    data: { businessId: business.id, key: "currency", value: currency },
+  // Single nested create = one atomic write (business + membership +
+  // currency setting + default payment methods).
+  await prisma.business.create({
+    data: {
+      name,
+      memberships: { create: { userId: user.id } },
+      settings: { create: { key: "currency", value: currency } },
+      paymentMethods: defaultPaymentMethodsCreate(),
+    },
   });
 
   redirect("/pending-approval?reason=pending");

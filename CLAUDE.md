@@ -233,7 +233,8 @@ Verify:
   roles = nothing meaningful to attribute yet).
 - **Currency**: PHP (₱) for Fragrenz, USD for the demo business — both from
   `setting`, now scoped per business (see §9 schema changes).
-- **Table count**: 11 domain tables (§4) + 4 auth tables (§9) = 15.
+- **Table count**: 11 domain tables (§4) + 4 auth tables (§9) + 2 batch-2
+  tables (`SaleItemVoid`, `PaymentMethod`, §11) = 17.
 
 - **Uncosted sales & profit** (2026-12-03): sale lines with no cost are
   excluded from profit until the owner reviews them (enter cost / confirm
@@ -653,7 +654,7 @@ candidates, and customer suggestions are all scoped by `businessId`.
   `lineDiscountAmount Int @default(0)`, `saleDiscountShare Int @default(0)`,
   `voidedQty Int @default(0)`, `voidedAmount Int @default(0)`,
   `reviewedUnitCost Int?`, `costReviewedAt DateTime?`,
-  `costExcluded Boolean @default(false)`, `inputOrder Int @default(0)`.
+  `costExcluded Boolean @default(false)`.
 - New `SaleItemVoid`: `id, businessId, saleItemId, qty, amount, restocked,
   reason, requestId @unique, stockAdjustmentId?, createdAt`.
 - New `PaymentMethod`: `id, businessId, name, active, sortOrder`.
@@ -703,8 +704,18 @@ duplicate scan; currency change relabels past amounts without conversion
    value ids in `createVariant`/`updateVariant` weren't ownership-checked.
    Sale recording moved to `src/lib/sales.ts` (`recordSaleForBusiness`) so
    it can be exercised outside a request. `npm test` runs Vitest.
-1. Migration + backfill + query helper; profit fix + uncosted exclusion.
-   Verify revenue identical, profit down only by uncosted lines.
+1. ~~Migration + backfill + query helper; profit fix + uncosted exclusion.~~
+   done 2026-12-03. Migration `20261203011126_batch2_sales_fields` carries
+   its own backfill SQL (paidAt = soldAt, opening flag, 4 default methods
+   per business), so the same file runs on Turso. `inputOrder` was dropped
+   from the plan (allocation happens once, at sale creation, from input
+   order). Shared helpers: `REPORTING_LINE_SELECT` + `summarizeSaleLines`
+   in `dashboard-data.ts`; default methods in `src/lib/business-setup.ts`
+   (signup/createBusiness write business + methods atomically). Until step
+   6, `recordSaleForBusiness` records every sale as paid now, method null.
+   Verified: revenue identical; profit −3,570 Fragrenz / −5 demo (exactly
+   the uncosted lines); cost analysis matches the tile; fresh DB migrates
+   + seeds cleanly; demo reset works with the new tables.
 2. Business timezone setting + date boundary fixes.
 3. Searchable picker.
 4. Discount.
