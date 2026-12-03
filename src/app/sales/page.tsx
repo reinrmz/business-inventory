@@ -32,9 +32,11 @@ export default async function SalesPage({
     ...(soldAtFilter.gte || soldAtFilter.lt ? { soldAt: soldAtFilter } : {}),
   };
 
-  const [variants, sales, totalCount, cur] = await Promise.all([
+  const [variants, sales, totalCount, cur, customerRows] = await Promise.all([
+    // Zero-stock items are included (shown disabled in the picker) so the
+    // owner sees "out of stock" instead of wondering where the item went.
     prisma.variant.findMany({
-      where: { businessId, active: true, product: { active: true }, stockQty: { gt: 0 } },
+      where: { businessId, active: true, product: { active: true } },
       include: {
         product: true,
         attributes: { include: { attributeValue: true } },
@@ -50,6 +52,14 @@ export default async function SalesPage({
     }),
     prisma.sale.count({ where }),
     getCurrencySymbol(businessId),
+    // Past customer names for autocomplete, most recent first.
+    prisma.sale.findMany({
+      where: { businessId, customer: { not: null } },
+      select: { customer: true },
+      distinct: ["customer"],
+      orderBy: { soldAt: "desc" },
+      take: 500,
+    }),
   ]);
 
   const pageCount = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
@@ -57,9 +67,14 @@ export default async function SalesPage({
   const variantOptions = variants.map((v) => ({
     id: v.id,
     label: `${v.product.name} (${v.attributes.map((a) => a.attributeValue.value).join(" · ")})`,
+    sku: v.sku,
     price: v.price,
     stockQty: v.stockQty,
+    hasCost: v.cost !== null,
   }));
+  const customerNames = customerRows
+    .map((r) => r.customer?.trim() ?? "")
+    .filter((name, i, all) => name !== "" && all.indexOf(name) === i);
 
   return (
     <div className="space-y-8">
@@ -71,7 +86,7 @@ export default async function SalesPage({
         </p>
       </div>
 
-      <NewSaleForm variants={variantOptions} currencySymbol={cur} />
+      <NewSaleForm variants={variantOptions} customerNames={customerNames} currencySymbol={cur} />
 
       <section className="overflow-hidden rounded-xl border border-border bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">

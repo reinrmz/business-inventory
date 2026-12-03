@@ -140,6 +140,18 @@ body {
   background: var(--gold);
 }
 
+/* For cards holding a popup (combobox listbox) that must escape the card.
+   The accent strip takes the card's rounding itself instead of relying on
+   overflow clipping. */
+.label-card--overflow {
+  overflow: visible;
+}
+
+.label-card--overflow::before {
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .transition-standard {
     transition: all 150ms ease;

@@ -728,7 +728,17 @@ duplicate scan; currency change relabels past amounts without conversion
    dev server running under `TZ=UTC` (Vercel's zone): a 00:30-Manila sale
    lands in "Today", the right trend bucket, and the CSV — the old code
    dropped it.
-3. Searchable picker.
+3. ~~Searchable picker.~~ done 2026-12-03. `src/components/combobox.tsx`
+   (WAI-ARIA combobox + listbox, keyboard: arrows/Enter/Escape; modes
+   `select` and `freeText`). Filter: accent/case-insensitive, every typed
+   word must match at a word start; a finished number matches whole ("10
+   ml" excludes "100 ML") — unit-tested in `combobox.test.ts`. Item picker
+   lists zero-stock active variants disabled ("out of stock"), searches
+   SKU, flags "no cost" per option plus a note under the lines. Customer
+   field = freeText combobox over past customer names. Card needs
+   `label-card--overflow` so the popup isn't clipped. Verified in a real
+   browser (Playwright): filter, keyboard select, disabled click ignored,
+   Escape, customer suggestion + free text, empty-line guard, sale saved.
 4. Discount.
 5. Cancel / return.
 6. Payment methods + receivables, then overdue alert.

@@ -1,23 +1,31 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { recordSale } from "./actions";
+import { Combobox, type ComboboxOption } from "@/components/combobox";
 
 type VariantOption = {
   id: number;
   label: string;
+  sku: string | null;
   price: number;
   stockQty: number;
+  hasCost: boolean;
 };
 
 type Line = { variantId: number; qty: number };
 
+const FIELD =
+  "w-full rounded-lg border bg-bg px-3 py-2 text-sm outline-none transition-standard focus:border-accent";
+
 export function NewSaleForm({
   variants,
+  customerNames,
   currencySymbol,
 }: {
   variants: VariantOption[];
+  customerNames: string[];
   currencySymbol: string;
 }) {
   const [lines, setLines] = useState<Line[]>([{ variantId: 0, qty: 1 }]);
@@ -26,12 +34,44 @@ export function NewSaleForm({
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
 
-  const variantById = new Map(variants.map((v) => [v.id, v]));
+  const variantById = useMemo(() => new Map(variants.map((v) => [v.id, v])), [variants]);
+
+  const itemOptions: ComboboxOption[] = useMemo(
+    () =>
+      variants.map((v) => ({
+        value: String(v.id),
+        label: v.label,
+        detail:
+          `${currencySymbol}${v.price.toLocaleString()} · ` +
+          (v.stockQty > 0 ? `${v.stockQty} in stock` : "out of stock") +
+          (v.hasCost ? "" : " · no cost"),
+        keywords: v.sku ?? undefined,
+        disabled: v.stockQty <= 0,
+      })),
+    [variants, currencySymbol],
+  );
+
+  const customerOptions: ComboboxOption[] = useMemo(
+    () => customerNames.map((name) => ({ value: name, label: name })),
+    [customerNames],
+  );
+
+  // Total requested per variant across ALL lines - the same aggregate the
+  // server checks, so two lines of one item can't each look fine.
+  const requestedByVariant = new Map<number, number>();
+  for (const l of lines) {
+    if (l.variantId) requestedByVariant.set(l.variantId, (requestedByVariant.get(l.variantId) ?? 0) + l.qty);
+  }
 
   const total = lines.reduce((sum, l) => {
     const v = variantById.get(l.variantId);
     return v ? sum + v.price * l.qty : sum;
   }, 0);
+
+  const uncostedLines = lines.filter((l) => {
+    const v = variantById.get(l.variantId);
+    return v !== undefined && !v.hasCost;
+  }).length;
 
   function updateLine(index: number, patch: Partial<Line>) {
     setLines((prev) => prev.map((l, i) => (i === index ? { ...l, ...patch } : l)));
@@ -42,11 +82,15 @@ export function NewSaleForm({
   }
 
   function removeLine(index: number) {
-    setLines((prev) => prev.filter((_, i) => i !== index));
+    setLines((prev) => (prev.length === 1 ? [{ variantId: 0, qty: 1 }] : prev.filter((_, i) => i !== index)));
   }
 
   function submit() {
     setError(null);
+    if (lines.some((l) => !l.variantId)) {
+      setError("Pick an item for every line, or remove the empty line.");
+      return;
+    }
     startTransition(async () => {
       try {
         await recordSale(lines, customer.trim() || null, null);
@@ -60,48 +104,46 @@ export function NewSaleForm({
   }
 
   return (
-    <section className="label-card space-y-4 p-5">
+    <section className="label-card label-card--overflow space-y-4 p-5">
       <h2 className="font-display text-lg font-bold">New sale</h2>
 
-      {error && (
-        <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>
-      )}
+      {error && <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
 
       <div className="space-y-2">
         {lines.map((line, i) => {
           const selected = variantById.get(line.variantId);
-          // Compare the TOTAL qty of this variant across all lines, matching
-          // the server's per-variant stock check.
-          const requestedTotal = lines
-            .filter((l) => l.variantId === line.variantId)
-            .reduce((sum, l) => sum + l.qty, 0);
+          const requestedTotal = requestedByVariant.get(line.variantId) ?? 0;
           const overStock = selected ? requestedTotal > selected.stockQty : false;
           return (
             <div key={i} className="flex flex-wrap items-center gap-2">
-              <select
-                value={line.variantId}
-                onChange={(e) => updateLine(i, { variantId: Number(e.target.value) })}
-                className="min-w-[16rem] flex-1 rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none transition-standard focus:border-accent"
-              >
-                <option value={0}>Select item…</option>
-                {variants.map((v) => (
-                  <option key={v.id} value={v.id} disabled={v.stockQty <= 0}>
-                    {v.label} — {currencySymbol}{v.price} ({v.stockQty} in stock)
-                  </option>
-                ))}
-              </select>
+              <Combobox
+                mode="select"
+                aria-label={`Item for line ${i + 1}`}
+                options={itemOptions}
+                value={line.variantId ? String(line.variantId) : null}
+                onChange={(value) => updateLine(i, { variantId: value ? Number(value) : 0 })}
+                placeholder="Type to search items…"
+                emptyText="No items match"
+                className="min-w-[16rem] flex-1"
+                inputClassName={`${FIELD} border-border`}
+              />
               <input
                 type="number"
                 min={1}
+                aria-label={`Quantity for line ${i + 1}`}
                 value={line.qty}
                 onChange={(e) => updateLine(i, { qty: Number(e.target.value) })}
                 className={`tnum w-20 rounded-lg border bg-bg px-3 py-2 text-sm outline-none transition-standard focus:border-accent ${
                   overStock ? "border-danger" : "border-border"
                 }`}
               />
-              {overStock && (
-                <span className="text-xs text-danger">only {selected!.stockQty} available</span>
+              {selected && (
+                <span className="tnum text-xs text-ink-muted">
+                  {currencySymbol}
+                  {(selected.price * line.qty).toLocaleString()}
+                </span>
               )}
+              {overStock && <span className="text-xs text-danger">only {selected!.stockQty} available</span>}
               <button
                 type="button"
                 onClick={() => removeLine(i)}
@@ -114,6 +156,13 @@ export function NewSaleForm({
         })}
       </div>
 
+      {uncostedLines > 0 && (
+        <p className="text-xs text-ink-muted">
+          {uncostedLines === 1 ? "1 item has" : `${uncostedLines} items have`}
+          {" no cost set. The sale records normally, but those lines won't count toward profit until a cost is entered for them."}
+        </p>
+      )}
+
       <button
         type="button"
         onClick={addLine}
@@ -123,13 +172,20 @@ export function NewSaleForm({
       </button>
 
       <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
-        <input
+        <Combobox
+          mode="freeText"
+          aria-label="Customer"
+          options={customerOptions}
           value={customer}
-          onChange={(e) => setCustomer(e.target.value)}
+          onChange={setCustomer}
           placeholder="Customer (optional)"
-          className="rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none transition-standard focus:border-accent"
+          className="w-64"
+          inputClassName={`${FIELD} border-border`}
         />
-        <span className="tnum text-sm font-medium">Total: {currencySymbol}{total.toLocaleString()}</span>
+        <span className="tnum text-sm font-medium">
+          Total: {currencySymbol}
+          {total.toLocaleString()}
+        </span>
         <button
           type="button"
           disabled={isPending}
