@@ -94,7 +94,21 @@ async function ensureFragrenzBusinessAndAdmin() {
 async function main() {
   const businessId = await ensureFragrenzBusinessAndAdmin();
 
-  const raw = readFileSync(join(__dirname, "seed_data", "seed.json"), "utf-8");
+  // The Excel import is single-use. Re-running it on a business that already
+  // has data used to create a duplicate catalogue AND a second opening-balance
+  // sale (double-counting revenue). Refuse instead of guessing how to merge;
+  // replacing would mean deleting live sales, which must be a deliberate,
+  // manual decision.
+  const existingProducts = await prisma.product.count({ where: { businessId } });
+  if (existingProducts > 0) {
+    console.log(
+      `Fragrenz already has ${existingProducts} products - skipping Excel import (it is single-use). ` +
+        "Business and admin login were verified.",
+    );
+    return;
+  }
+
+  const raw =readFileSync(join(__dirname, "seed_data", "seed.json"), "utf-8");
   const data: SeedData = JSON.parse(raw);
 
   for (const setting of data.settings) {

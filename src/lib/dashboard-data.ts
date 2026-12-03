@@ -82,7 +82,7 @@ export async function getSalesTrend(
   return points;
 }
 
-export type ProductRevenue = { productName: string; revenue: number; qty: number };
+export type ProductRevenue = { productId: number; productName: string; revenue: number; qty: number };
 
 export async function getTopProducts(
   businessId: number,
@@ -92,44 +92,48 @@ export async function getTopProducts(
 ) {
   const items = await prisma.saleItem.findMany({
     where: { businessId, ...saleItemScopeWhere(productId, attributeValueId) },
-    select: { lineTotal: true, qty: true, variant: { select: { product: { select: { name: true } } } } },
+    select: { lineTotal: true, qty: true, variant: { select: { product: { select: { id: true, name: true } } } } },
   });
 
-  const byProduct = new Map<string, { revenue: number; qty: number }>();
+  // Grouped by product ID, not name: two distinct products can share a
+  // display name, and must not merge into one row.
+  const byProduct = new Map<number, { productName: string; revenue: number; qty: number }>();
   for (const item of items) {
-    const name = item.variant.product.name;
-    const entry = byProduct.get(name) ?? { revenue: 0, qty: 0 };
+    const { id, name } = item.variant.product;
+    const entry = byProduct.get(id) ?? { productName: name, revenue: 0, qty: 0 };
     entry.revenue += item.lineTotal;
     entry.qty += item.qty;
-    byProduct.set(name, entry);
+    byProduct.set(id, entry);
   }
 
   const sorted: ProductRevenue[] = [...byProduct.entries()]
-    .map(([productName, v]) => ({ productName, ...v }))
+    .map(([productId, v]) => ({ productId, ...v }))
     .sort((a, b) => b.revenue - a.revenue);
 
   return sorted.slice(0, limit);
 }
 
-export type CategoryRevenue = { categoryName: string; revenue: number };
+export type CategoryRevenue = { categoryId: number; categoryName: string; revenue: number };
 
 export async function getCategoryBreakdown(businessId: number, productId?: number, attributeValueId?: number) {
   const items = await prisma.saleItem.findMany({
     where: { businessId, ...saleItemScopeWhere(productId, attributeValueId) },
     select: {
       lineTotal: true,
-      variant: { select: { product: { select: { category: { select: { name: true } } } } } },
+      variant: { select: { product: { select: { category: { select: { id: true, name: true } } } } } },
     },
   });
 
-  const byCategory = new Map<string, number>();
+  const byCategory = new Map<number, { categoryName: string; revenue: number }>();
   for (const item of items) {
-    const name = item.variant.product.category.name;
-    byCategory.set(name, (byCategory.get(name) ?? 0) + item.lineTotal);
+    const { id, name } = item.variant.product.category;
+    const entry = byCategory.get(id) ?? { categoryName: name, revenue: 0 };
+    entry.revenue += item.lineTotal;
+    byCategory.set(id, entry);
   }
 
   const sorted: CategoryRevenue[] = [...byCategory.entries()]
-    .map(([categoryName, revenue]) => ({ categoryName, revenue }))
+    .map(([categoryId, v]) => ({ categoryId, ...v }))
     .sort((a, b) => b.revenue - a.revenue);
 
   return sorted;
@@ -250,6 +254,7 @@ export async function getAverageOrderValue(businessId: number, productId?: numbe
 }
 
 export type ProductMargin = {
+  productId: number;
   productName: string;
   revenue: number;
   cost: number;
@@ -285,7 +290,7 @@ export async function getCostAnalysis(
       qty: true,
       unitPrice: true,
       unitCost: true,
-      variant: { select: { product: { select: { name: true } } } },
+      variant: { select: { product: { select: { id: true, name: true } } } },
     },
   });
 
@@ -293,20 +298,21 @@ export async function getCostAnalysis(
   const costed = items.filter((i) => i.unitCost !== null);
   const costedLineCount = costed.length;
 
-  const byProduct = new Map<string, { revenue: number; cost: number }>();
+  const byProduct = new Map<number, { productName: string; revenue: number; cost: number }>();
   for (const item of costed) {
-    const name = item.variant.product.name;
-    const entry = byProduct.get(name) ?? { revenue: 0, cost: 0 };
+    const { id, name } = item.variant.product;
+    const entry = byProduct.get(id) ?? { productName: name, revenue: 0, cost: 0 };
     entry.revenue += item.lineTotal;
     entry.cost += (item.unitCost ?? 0) * item.qty;
-    byProduct.set(name, entry);
+    byProduct.set(id, entry);
   }
 
   const products: ProductMargin[] = [...byProduct.entries()]
-    .map(([productName, v]) => {
+    .map(([productId, v]) => {
       const profit = v.revenue - v.cost;
       return {
-        productName,
+        productId,
+        productName: v.productName,
         revenue: v.revenue,
         cost: v.cost,
         profit,

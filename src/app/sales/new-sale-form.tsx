@@ -70,7 +70,12 @@ export function NewSaleForm({
       <div className="space-y-2">
         {lines.map((line, i) => {
           const selected = variantById.get(line.variantId);
-          const overStock = selected ? line.qty > selected.stockQty : false;
+          // Compare the TOTAL qty of this variant across all lines, matching
+          // the server's per-variant stock check.
+          const requestedTotal = lines
+            .filter((l) => l.variantId === line.variantId)
+            .reduce((sum, l) => sum + l.qty, 0);
+          const overStock = selected ? requestedTotal > selected.stockQty : false;
           return (
             <div key={i} className="flex flex-wrap items-center gap-2">
               <select

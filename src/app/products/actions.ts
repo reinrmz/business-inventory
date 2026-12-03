@@ -5,6 +5,28 @@ import { prisma } from "@/lib/prisma";
 import { requireBusinessContext } from "@/lib/auth";
 import { assertUnderDemoCap } from "@/lib/demo-limits";
 
+// categoryId arrives from the form, so it must be checked against the
+// caller's business - otherwise a crafted request could attach a product to
+// another business's category (the FK alone only proves the category exists).
+// Not exported: every export of a "use server" file becomes a callable action.
+async function assertCategoryOwned(businessId: number, categoryId: number) {
+  const category = await prisma.category.findFirst({ where: { id: categoryId, businessId } });
+  if (!category) {
+    throw new Error("Category not found.");
+  }
+}
+
+// Same reasoning for attribute values picked from a dropdown: the submitted
+// id must belong to this business AND to the attribute it was submitted for.
+async function assertAttributeValueOwned(businessId: number, attributeId: number, attributeValueId: number) {
+  const value = await prisma.attributeValue.findFirst({
+    where: { id: attributeValueId, businessId, attributeId },
+  });
+  if (!value) {
+    throw new Error("Attribute value not found.");
+  }
+}
+
 export async function createProduct(formData: FormData) {
   const { businessId } = await requireBusinessContext();
 
@@ -16,6 +38,7 @@ export async function createProduct(formData: FormData) {
     throw new Error("Name and category are required.");
   }
 
+  await assertCategoryOwned(businessId, categoryId);
   await assertUnderDemoCap(businessId, "product");
 
   await prisma.product.create({
@@ -41,6 +64,7 @@ export async function updateProduct(formData: FormData) {
   if (!existing) {
     throw new Error("Product not found.");
   }
+  await assertCategoryOwned(businessId, categoryId);
 
   await prisma.product.update({
     where: { id },
@@ -313,6 +337,7 @@ export async function createVariant(formData: FormData) {
       });
       attributeValueIds.push(created.id);
     } else if (existingId && String(existingId).length > 0) {
+      await assertAttributeValueOwned(businessId, attr.id, Number(existingId));
       attributeValueIds.push(Number(existingId));
     }
   }
@@ -376,6 +401,7 @@ export async function updateVariant(formData: FormData) {
       });
       attributeValueIds.push(created.id);
     } else if (existingId && String(existingId).length > 0) {
+      await assertAttributeValueOwned(businessId, attr.id, Number(existingId));
       attributeValueIds.push(Number(existingId));
     }
   }

@@ -1,4 +1,5 @@
 type ProductMargin = {
+  productId: number;
   productName: string;
   revenue: number;
   cost: number;
@@ -75,7 +76,7 @@ export function CostAnalysisChart({
           const totalWidthPct = maxRevenue > 0 ? (p.revenue / maxRevenue) * 100 : 0;
           const costSharePct = p.revenue > 0 ? (p.cost / p.revenue) * 100 : 0;
           return (
-            <div key={p.productName}>
+            <div key={p.productId}>
               <div className="mb-1 flex items-baseline justify-between gap-2 text-sm">
                 <span className="truncate font-medium">{p.productName}</span>
                 <span className="tnum shrink-0 text-ink-muted">

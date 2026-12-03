@@ -223,8 +223,9 @@ Verify:
   import time, one `SaleItem` per non-empty SALES-sheet cell (qty × default
   price). `unitCost` is `null` on these lines — Excel never tracked cost
   (`COSTS` row empty), so profit only accrues from cost-tracked sales going
-  forward. Re-running the seed on updated Excel data replaces this opening
-  sale (see migration script, §5).
+  forward. The import is **single-use**: re-running the seed on a business
+  that already has products skips the import (it used to silently duplicate
+  the catalogue and the opening sale; fixed 2026-12-03, §11 Step 0).
 - **Auth**: superseded — see §9. App is now **multi-tenant**: many businesses,
   a user can belong to several, one login per business (no in-business roles
   yet), both new users and new businesses need admin approval, plus a
@@ -233,6 +234,13 @@ Verify:
 - **Currency**: PHP (₱) for Fragrenz, USD for the demo business — both from
   `setting`, now scoped per business (see §9 schema changes).
 - **Table count**: 11 domain tables (§4) + 4 auth tables (§9) = 15.
+
+- **Uncosted sales & profit** (2026-12-03): sale lines with no cost are
+  excluded from profit until the owner reviews them (enter cost / confirm
+  zero / exclude). Dashboard warns while any are pending. See §11.
+- **Batch 2 features** (discount, cancel/return, payment methods +
+  receivables, overdue alert, searchable picker, duplicate-name warning):
+  decisions in §11.
 
 ### Still open (not blocking build)
 - Multi-user + roles (later, if staff added).
@@ -471,3 +479,237 @@ charts where marks sit in a fixed sequence, not scatter/map's all-pairs case):
 light passes with one CVD WARN (6–8 floor band, mitigated by the mandatory
 direct labels already used); dark passes clean. Fixed order, never cycled;
 past 5 series, fold into "Other" rather than generating a 6th hue.
+
+---
+
+## 11. Client Request Batch 2 (planned 2026-12-03, revised after Codex review, not built yet)
+
+Seven client features. All feasible; no blockers. A Codex design review
+(2026-12-03) found the first draft unsafe on rounding, return dating,
+migration rollout, tenant checks, and reporting coverage; this revision
+folds in the accepted fixes. Several findings were **pre-existing bugs**
+that get fixed first (Step 0).
+
+### Core money definitions (single source of truth)
+All revenue/profit/balance math lives in one module (`src/lib/sale-math.ts`,
+pure functions, unit-tested) plus one query helper. No screen re-derives it.
+
+- `Sale.totalAmount` = Σ original discounted `lineTotal`. **Immutable** —
+  the original invoice.
+- Line **current revenue** = `lineTotal − voidedAmount`.
+- Line **retained units** = `qty − voidedQty`.
+- Sale **current value** = Σ line current revenue.
+- **Effective unit cost** = `unitCost ?? reviewedUnitCost` (null if neither).
+- **Profit** (eligible lines only: effective cost known, not `costExcluded`)
+  = current revenue − effective unit cost × retained units. A free retained
+  item with cost 30 contributes −30. Used by the profit tile, goal bar, and
+  both cost-analysis reductions — one definition everywhere.
+- Margin at zero revenue displays "—", not 0%. Goal bar width is clamped to
+  0–100% visually only.
+- **Outstanding** = sale current value while `paidAt` is null, else 0.
+
+### Decisions
+1. **Discount** — per line and per sale, fixed amount or percentage.
+   - Fixed amounts: whole, non-negative currency units. Percentages: stored
+     as integer **basis points** (12.5% → 1250, max 2 decimals), not Float.
+   - Each percentage resolves once to a whole amount, **round half-up**.
+   - Order: line discount on the extended line (`qty × unitPrice`), then
+     the sale discount on the post-line-discount subtotal.
+   - Sale discount allocated pro-rata with integer quotient/remainder
+     (largest remainder); ties broken by line input order; zero-base lines
+     get 0. Zero subtotal: a % resolves to 0, a positive fixed amount is
+     rejected.
+   - Each discount ≤ its own base. Before commit assert: shares sum to the
+     resolved sale discount, every line net ≥ 0, Σ line nets = header.
+   - Server recomputes from DB prices; client preview uses the same
+     `sale-math` functions but the server is authoritative.
+2. **Cancel / return** — whole sale or any qty of a line, repeatable, no
+   time limit.
+   - **Refund rule (cumulative entitlement):** after `r` total units
+     returned, entitlement = `floor(lineTotal × r / qty)`; each return pays
+     `entitlement(r) − voidedAmount`. Never overpays; the final unit makes
+     the total exactly `lineTotal`.
+   - One transaction: verify the line and sale belong to the business,
+     reject opening-balance sales, check positive whole qty ≤ remaining
+     units, conditional update on the observed `voidedQty` (optimistic
+     guard), insert the `SaleItemVoid` event, restock if chosen (see 2a),
+     write the linked `StockAdjustment`. A whole-sale cancel processes only
+     remaining units, all lines atomically.
+   - Idempotent: each request carries a client-generated `requestId`
+     (unique on `SaleItemVoid`); a replay returns the earlier result. On
+     SQLite busy, retry a bounded number of times, recomputing from fresh
+     state.
+   - Status derived from quantities: Completed / Partially returned /
+     Cancelled. Free items still restock even with a 0 refund.
+   - **2a. Restock choice:** each return has a "Return to stock" checkbox,
+     default on. Off (damaged/expired) → no stock increment. Stored as
+     `SaleItemVoid.restocked`. *(Client-confirmed 2026-12-03.)*
+3. **Return dating** — the dashboard **trend chart books returns on the
+   return date** (`SaleItemVoid.createdAt`) as negative activity, and books
+   sales on `soldAt`, querying both ranges independently. The chart must
+   support negative buckets. The Sales list and CSV stay filtered by
+   original sale date and show original total, returned amount, current
+   net, and status as labelled columns. Fully cancelled sales stay visible.
+   *(Client-confirmed 2026-12-03.)*
+4. **Payment** — single settlement, no installments, no Payment table.
+   - `Sale.paidAt` (null = receivable) + `paymentMethodId` → `PaymentMethod`.
+   - Defaults per business: **Cash, GCash, Bank, QRPh**. Owner adds,
+     renames, archives in Settings. Active names unique per business; at
+     least one active method required; renaming relabels history (labels
+     are current, by design).
+   - Paid now: method required, `soldAt` and `paidAt` from the same
+     instant. Receivable: customer name required, **also enforced on the
+     inline customer edit** (can't clear the debtor of an unpaid sale).
+   - Mark paid: once, only when outstanding > 0, with an active
+     owned method, inside a transaction (serialized with returns).
+   - A return on an unpaid sale reduces the debt; on a paid sale it is a
+     refund through the original method.
+   - Dashboard "Collected" = current net of paid sales grouped by method
+     **ID** (archived methods included, plus an "Unknown (legacy)" bucket
+     for pre-feature sales). "Receivables outstanding" = Σ outstanding.
+     Receivables are business-wide; dashboard product filters don't apply.
+   - Dated cash-flow reporting (cash in on date X) is **out of scope**.
+5. **Overdue receivables** — outstanding > 0 AND calendar-day age ≥
+   `arOverdueDays` (Setting, integer, default **90**, counted from the
+   **sale date**). Age is computed in the business timezone (see 6).
+   Shown as a dashboard panel, a header badge, and an "Overdue" Sales filter
+   that survives pagination and is forwarded to CSV export, with one shared
+   predicate for list, count, badge, and CSV.
+6. **Business timezone** (new; fixes a pre-existing bug) — Setting
+   `timezone` (IANA, Fragrenz = `Asia/Manila`). Every date boundary uses it:
+   date-range presets (currently `toISOString()` shifts Manila midnight to
+   the previous day), server `from`/`to` parsing (currently server-local,
+   UTC on Vercel), trend buckets (calendar days, not fixed 24h steps),
+   expiry days, and overdue age.
+7. **Searchable item picker** — type-to-filter combobox replacing the
+   `<select>` in `new-sale-form.tsx`. Data contract changes: include
+   zero-stock active variants (shown disabled), add `sku` and `hasCost` to
+   the option payload, require both product and variant active. Stock
+   feedback uses the **aggregate** qty per variant across lines. Same
+   component (free text allowed) for customer-name autocomplete.
+8. **Near-duplicate product names** — advisory, warn + confirm, never
+   block.
+   - Normalize: lowercase, strip accents, punctuation → spaces, collapse.
+     Compare on **whole tokens** (so "Oil" never matches "Soil"); keep size
+     and concentration tokens meaningful.
+   - Flag: identical token set (strong), one token set a subset of the
+     other (soft), or Levenshtein ratio ≥ 0.85 on the normalized string
+     (soft). Abbreviations like "BDC" vs "Bleu de Chanel" are a known miss —
+     acceptable for an advisory check.
+   - Scoped to the current business, active and inactive products, excluding
+     the product itself on rename. Inactive match offers "Reactivate
+     instead?".
+   - The server action returns a structured warning before writing; the
+     confirm resubmits the same name and target. The create and edit forms
+     both need a warning state. The catalogue-wide scan is deferred.
+   - **Prerequisite:** analytics group by product/category **ID**, not
+     name (Step 0), or confirmed duplicates merge in the charts.
+9. **Uncosted sales review** — lines with no effective cost are excluded
+   from profit. The dashboard warns: "N sale lines (₱X) have no cost and
+   are excluded from profit — Review". A line is **pending** when it has no
+   effective cost, is not `costExcluded`, and has retained units > 0.
+   - The sale-time snapshot `unitCost` is **never overwritten**. Review
+     writes `reviewedUnitCost` + `costReviewedAt` (provenance). Known
+     costs, including 0, can't be overwritten by bulk review.
+   - Actions: enter cost (current SKU cost shown as a suggestion, must be
+     confirmed), confirm zero, or exclude (expected for the Excel opening
+     balance). This preserves §3 "edits never rewrite the past".
+   - Prevent at source: the sale form flags items without cost; Inventory
+     gets a "Missing cost" filter.
+   - Expected local effect: profit drops 3,570 (Fragrenz) and 5 (demo);
+     revenue unchanged.
+
+### Step 0 — pre-existing bugs found by the review (fix first)
+- **Oversell within one sale:** `recordSale` checks each line against the
+  same loaded stock, so two lines of 3 against stock 5 both pass and stock
+  hits −1. Fix: aggregate qty per variant, guarded decrement
+  (`updateMany where stockQty >= n`), reject the whole sale on failure. Also
+  require the product to be active, not only the variant.
+- **Cross-tenant category:** `createProduct`/`updateProduct` write a
+  submitted `categoryId` without checking it belongs to the business.
+- **Timezone date boundaries** (see decision 6).
+- **Charts group by name:** top products, cost analysis, category breakdown,
+  and their chart keys group by display name. Switch to IDs.
+- **Seed not idempotent:** re-running `seed.ts` creates duplicate products
+  and a second opening sale (§6 says re-run replaces). Make it reject a
+  re-run, or replace cleanly; set `isOpeningBalance` directly.
+
+### Tenant-safety rules (every new write path)
+Every action re-derives ownership inside its transaction: void/cost review
+match `businessId` + `saleId` + every submitted `saleItemId`, rejecting the
+whole request if any fails; `variantId` for restock comes from the verified
+line, never from input; sale creation and mark-paid validate the method is
+active and owned; method rename/archive, product rename/reactivate, duplicate
+candidates, and customer suggestions are all scoped by `businessId`.
+
+### Schema delta
+- `Sale`: `discountType String?` ("AMOUNT"|"PERCENT"), `discountInput Int?`
+  (amount, or basis points), `discountAmount Int @default(0)`,
+  `paidAt DateTime?`, `paymentMethodId Int?` → `PaymentMethod`,
+  `isOpeningBalance Boolean @default(false)`. No `subtotal` column — it is
+  derivable from lines, and a required column without a default can't be
+  added to a populated SQLite table.
+- `SaleItem`: `lineDiscountType String?`, `lineDiscountInput Int?`,
+  `lineDiscountAmount Int @default(0)`, `saleDiscountShare Int @default(0)`,
+  `voidedQty Int @default(0)`, `voidedAmount Int @default(0)`,
+  `reviewedUnitCost Int?`, `costReviewedAt DateTime?`,
+  `costExcluded Boolean @default(false)`, `inputOrder Int @default(0)`.
+- New `SaleItemVoid`: `id, businessId, saleItemId, qty, amount, restocked,
+  reason, requestId @unique, stockAdjustmentId?, createdAt`.
+- New `PaymentMethod`: `id, businessId, name, active, sortOrder`.
+- `Setting`: `arOverdueDays = 90`, `timezone`.
+- Demo caps: add `SaleItemVoid` and `PaymentMethod` (archived included);
+  count actual events a bulk cancel adds, inside the transaction.
+- Demo reset order: void events → sale items → sales → payment methods.
+
+### Migration & rollout (short write pause, not a staged rollout)
+Single-owner app, so a maintenance window is simplest and safe:
+1. Rehearse locally on a copy of the DB.
+2. Production: pause writes (deploy off-hours), back up Turso, record the
+   set of legacy sale IDs.
+3. Apply the reviewed migration SQL through Turso's SQL path (the Prisma
+   CLI reads `DATABASE_URL`; the runtime reads `TURSO_DATABASE_URL` —
+   confirm the target before running).
+4. Backfill only the recorded legacy IDs: `paidAt = soldAt`,
+   `paymentMethodId = null`; set `isOpeningBalance` on the sale matching the
+   exact seed note, the right business, and total ₱3,570; seed default
+   methods per business; set timezone settings.
+5. Audit `typeof(soldAt)` and encodings (local has both `…Z` and
+   `…+00:00` text); normalize by ID through Prisma.
+6. Verify: per-business row counts, header = Σ lines, opening flag, method
+   counts, dashboard revenue unchanged. Deploy all writers, then reopen.
+- Business creation (`signup`, `createBusiness`) creates the business +
+  default methods + settings in **one transaction**.
+- Legacy sales are all paid (client-confirmed 2026-12-03), so the
+  `paidAt = soldAt` backfill is correct, not an assumption.
+
+### Tests (new)
+Add Vitest for `sale-math` (pure functions) with fixtures: three-way
+one-unit sale discount, 50% on 1, all-free lines, ten repeated one-unit
+returns, whole + partial return race, paid-after-partial-return, free
+retained item with cost, opening-balance refusal, overdue at the
+business-midnight boundary. Plus a DB reconcile script: Σ void events =
+line counters, stock moved once per restocking return, dashboard / list /
+CSV agree.
+
+### Out of scope (noted)
+Dated cash-flow reports; Customer table; email/SMS alerts; the catalogue-wide
+duplicate scan; currency change relabels past amounts without conversion
+(pre-existing, unchanged).
+
+### Build order
+0. ~~Step 0 bug fixes + `sale-math` module + Vitest setup.~~ done
+   2026-12-03 (timezone fix moved into step 2). Also fixed: attribute
+   value ids in `createVariant`/`updateVariant` weren't ownership-checked.
+   Sale recording moved to `src/lib/sales.ts` (`recordSaleForBusiness`) so
+   it can be exercised outside a request. `npm test` runs Vitest.
+1. Migration + backfill + query helper; profit fix + uncosted exclusion.
+   Verify revenue identical, profit down only by uncosted lines.
+2. Business timezone setting + date boundary fixes.
+3. Searchable picker.
+4. Discount.
+5. Cancel / return.
+6. Payment methods + receivables, then overdue alert.
+7. Uncosted-sales review screen + dashboard warning.
+8. Near-duplicate detection.
+9. Demo seed showcasing every feature; Turso rollout per the steps above.

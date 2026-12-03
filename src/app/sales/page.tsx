@@ -35,7 +35,7 @@ export default async function SalesPage({
 
   const [variants, sales, totalCount, cur] = await Promise.all([
     prisma.variant.findMany({
-      where: { businessId, active: true, stockQty: { gt: 0 } },
+      where: { businessId, active: true, product: { active: true }, stockQty: { gt: 0 } },
       include: {
         product: true,
         attributes: { include: { attributeValue: true } },

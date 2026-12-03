@@ -1,4 +1,4 @@
-type CategoryRevenue = { categoryName: string; revenue: number };
+type CategoryRevenue = { categoryId: number; categoryName: string; revenue: number };
 
 const CHART_COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
 
@@ -29,7 +29,7 @@ export function CategoryBreakdownChart({
           const pct = (c.revenue / total) * 100;
           return (
             <div
-              key={c.categoryName}
+              key={c.categoryId}
               style={{ width: `${pct}%`, background: CHART_COLORS[i % CHART_COLORS.length] }}
               className="h-full first:rounded-l-full last:rounded-r-full"
               title={`${c.categoryName}: ${pct.toFixed(0)}%`}
@@ -42,7 +42,7 @@ export function CategoryBreakdownChart({
         {categories.map((c, i) => {
           const pct = total > 0 ? (c.revenue / total) * 100 : 0;
           return (
-            <div key={c.categoryName} className="flex items-center gap-2 text-sm">
+            <div key={c.categoryId} className="flex items-center gap-2 text-sm">
               <span
                 className="h-2.5 w-2.5 shrink-0 rounded-full"
                 style={{ background: CHART_COLORS[i % CHART_COLORS.length] }}
