@@ -197,8 +197,8 @@ export default async function DashboardPage({
       )}
 
       <SalesTrendChart
-        daily={dailyTrend.map((p) => ({ label: p.label, revenue: p.revenue }))}
-        weekly={weeklyTrend.map((p) => ({ label: p.label, revenue: p.revenue }))}
+        daily={dailyTrend.map(({ label, revenue, sales, returns }) => ({ label, revenue, sales, returns }))}
+        weekly={weeklyTrend.map(({ label, revenue, sales, returns }) => ({ label, revenue, sales, returns }))}
         currencySymbol={cur}
       />
 

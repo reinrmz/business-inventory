@@ -13,6 +13,7 @@ import {
   refundForReturn,
   resolveDiscount,
   SaleMathError,
+  saleStatus,
 } from "./sale-math";
 
 describe("parseDiscountRequest", () => {
@@ -35,6 +36,15 @@ describe("parseDiscountRequest", () => {
     }
     expect(() => parseDiscountRequest({ type: "PERCENT", value: "101" })).toThrow(SaleMathError);
     expect(() => parseDiscountRequest({ type: "BOGUS" as "AMOUNT", value: "5" })).toThrow(SaleMathError);
+  });
+});
+
+describe("saleStatus", () => {
+  it("derives status from quantities", () => {
+    expect(saleStatus([{ qty: 2, voidedQty: 0 }, { qty: 1, voidedQty: 0 }])).toBe("COMPLETED");
+    expect(saleStatus([{ qty: 2, voidedQty: 1 }, { qty: 1, voidedQty: 0 }])).toBe("PARTIALLY_RETURNED");
+    expect(saleStatus([{ qty: 2, voidedQty: 2 }, { qty: 1, voidedQty: 0 }])).toBe("PARTIALLY_RETURNED");
+    expect(saleStatus([{ qty: 2, voidedQty: 2 }, { qty: 1, voidedQty: 1 }])).toBe("CANCELLED");
   });
 });
 

@@ -8,7 +8,14 @@ import { CustomerCell } from "./customer-cell";
 import { ExportButton } from "./export-button";
 import { getBusinessTimezone } from "@/lib/settings";
 import { dayRangeFilter, formatDateTimeInZone } from "@/lib/timezone";
-import { describeDiscount, saleGrossTotal } from "@/lib/sale-math";
+import {
+  describeDiscount,
+  lineCurrentRevenue,
+  SALE_STATUS_LABEL,
+  saleGrossTotal,
+  saleStatus,
+} from "@/lib/sale-math";
+import { ReturnDialog } from "./return-dialog";
 
 export const dynamic = "force-dynamic";
 
@@ -49,7 +56,14 @@ export default async function SalesPage({
       orderBy: { soldAt: "desc" },
       skip: (page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
-      include: { items: { include: { variant: { include: { product: true } } } } },
+      include: {
+        items: {
+          orderBy: { id: "asc" },
+          include: {
+            variant: { include: { product: true, attributes: { include: { attributeValue: true } } } },
+          },
+        },
+      },
     }),
     prisma.sale.count({ where }),
     getCurrencySymbol(businessId),
@@ -106,6 +120,9 @@ export default async function SalesPage({
               <th className="px-5 py-3">Customer</th>
               <th className="px-5 py-3">Items</th>
               <th className="px-5 py-3">Total</th>
+              <th className="px-5 py-3">Returned</th>
+              <th className="px-5 py-3">Net</th>
+              <th className="px-5 py-3">Status</th>
             </tr>
           </thead>
           <tbody>
@@ -119,7 +136,8 @@ export default async function SalesPage({
                   {s.items
                     .map((i) => {
                       const off = describeDiscount(i.lineDiscountType, i.lineDiscountInput, cur);
-                      return `${i.qty}× ${i.variant.product.name}${off ? ` (−${off})` : ""}`;
+                      const notes = [off && `−${off}`, i.voidedQty > 0 && `${i.voidedQty} returned`].filter(Boolean);
+                      return `${i.qty}× ${i.variant.product.name}${notes.length ? ` (${notes.join(", ")})` : ""}`;
                     })
                     .join(", ")}
                 </td>
@@ -137,11 +155,59 @@ export default async function SalesPage({
                     );
                   })()}
                 </td>
+                {(() => {
+                  const returned = s.items.reduce((sum, i) => sum + i.voidedAmount, 0);
+                  const net = s.items.reduce((sum, i) => sum + lineCurrentRevenue(i), 0);
+                  const status = saleStatus(s.items);
+                  return (
+                    <>
+                      <td className="tnum px-5 py-3 text-ink-muted">
+                        {returned > 0 ? `−${cur}${returned.toLocaleString()}` : "—"}
+                      </td>
+                      <td className="tnum px-5 py-3 font-medium">
+                        {cur}
+                        {net.toLocaleString()}
+                      </td>
+                      <td className="px-5 py-3">
+                        <span
+                          className={`block whitespace-nowrap text-xs font-medium ${
+                            status === "CANCELLED"
+                              ? "text-danger"
+                              : status === "PARTIALLY_RETURNED"
+                                ? "text-gold"
+                                : "text-ink-muted"
+                          }`}
+                        >
+                          {SALE_STATUS_LABEL[status]}
+                        </span>
+                        {s.isOpeningBalance ? (
+                          <span className="block text-xs text-ink-muted">Opening balance</span>
+                        ) : (
+                          <ReturnDialog
+                            saleId={s.id}
+                            paid={s.paidAt !== null}
+                            currencySymbol={cur}
+                            lines={s.items.map((i) => ({
+                              id: i.id,
+                              label: `${i.variant.product.name} (${i.variant.attributes
+                                .map((a) => a.attributeValue.value)
+                                .join(" · ")})`,
+                              qty: i.qty,
+                              voidedQty: i.voidedQty,
+                              voidedAmount: i.voidedAmount,
+                              lineTotal: i.lineTotal,
+                            }))}
+                          />
+                        )}
+                      </td>
+                    </>
+                  );
+                })()}
               </tr>
             ))}
             {sales.length === 0 && (
               <tr>
-                <td colSpan={4} className="px-5 py-10 text-center text-ink-muted">
+                <td colSpan={7} className="px-5 py-10 text-center text-ink-muted">
                   {from || to ? "No sales in this date range." : "No sales yet."}
                 </td>
               </tr>

@@ -2,7 +2,13 @@ import { prisma } from "@/lib/prisma";
 import { requireBusinessContext } from "@/lib/auth";
 import { getBusinessTimezone } from "@/lib/settings";
 import { dayRangeFilter, formatDateTimeForCsv } from "@/lib/timezone";
-import { describeDiscount, saleGrossTotal } from "@/lib/sale-math";
+import {
+  describeDiscount,
+  lineCurrentRevenue,
+  SALE_STATUS_LABEL,
+  saleGrossTotal,
+  saleStatus,
+} from "@/lib/sale-math";
 
 function csvEscape(value: string | number) {
   const s = String(value);
@@ -35,9 +41,22 @@ export async function GET(request: Request) {
   });
 
   const rows = [
-    [`Date (${timeZone})`, "Customer", "Items", "Before discount", "Discount", "Total", "Note"].join(","),
+    [
+      `Date (${timeZone})`,
+      "Customer",
+      "Items",
+      "Before discount",
+      "Discount",
+      "Total",
+      "Returned",
+      "Net",
+      "Status",
+      "Note",
+    ].join(","),
     ...sales.map((s) => {
       const gross = saleGrossTotal(s.items);
+      const returned = s.items.reduce((sum, i) => sum + i.voidedAmount, 0);
+      const net = s.items.reduce((sum, i) => sum + lineCurrentRevenue(i), 0);
       return [
         csvEscape(formatDateTimeForCsv(s.soldAt, timeZone)),
         csvEscape(s.customer ?? ""),
@@ -45,13 +64,17 @@ export async function GET(request: Request) {
           s.items
             .map((i) => {
               const off = describeDiscount(i.lineDiscountType, i.lineDiscountInput, "");
-              return `${i.qty}x ${i.variant.product.name}${off ? ` (-${off})` : ""}`;
+              const notes = [off && `-${off}`, i.voidedQty > 0 && `${i.voidedQty} returned`].filter(Boolean);
+              return `${i.qty}x ${i.variant.product.name}${notes.length ? ` (${notes.join(", ")})` : ""}`;
             })
             .join("; "),
         ),
         csvEscape(gross),
         csvEscape(gross - s.totalAmount),
         csvEscape(s.totalAmount),
+        csvEscape(returned),
+        csvEscape(net),
+        csvEscape(SALE_STATUS_LABEL[saleStatus(s.items)]),
         csvEscape(s.note ?? ""),
       ].join(",");
     }),

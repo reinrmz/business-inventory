@@ -755,7 +755,30 @@ duplicate scan; currency change relabels past amounts without conversion
    server tests (rounding, allocation, rejections leave stock untouched,
    100% off = 0), browser flow, DB reconcile (header = Σ lines,
    discountAmount = Σ shares).
-5. Cancel / return.
+5. ~~Cancel / return.~~ done 2026-12-03. `src/lib/returns.ts`
+   (`returnSaleItems`, `ReturnError`): one transaction, sale ownership +
+   every line re-checked, opening balance refused, optimistic guard on
+   `voidedQty`, bounded retry (conflict / SQLITE_BUSY), refund by
+   cumulative entitlement, restock writes a `StockAdjustment` with
+   reason `"return"` linked from the `SaleItemVoid`. Idempotent: event
+   requestId = `<request>:<saleItemId>`; a replay (sequential or
+   concurrent, via P2002) returns the first result. `wholeSale` cancels
+   only remaining units. UI: `return-dialog.tsx` (native `<dialog>`,
+   per-line qty, "Return to stock" default on, optional reason,
+   two-click "Cancel entire sale"). Status derived by `saleStatus`. Sales
+   list + CSV: Total (original) / Returned / Net / Status columns.
+   Dashboard: trend books returns NEGATIVE on the return date (chart
+   scale spans below 0 with round ticks incl. 0, tooltip shows sales −
+   returns); top products, category, avg order value use current
+   (post-return) figures. Demo cap `saleItemVoid` = 1000, counted inside
+   the transaction. Bug found + fixed: `assertUnderDemoCap` looked up the
+   demo business on the global client inside the transaction - with
+   libsql's single connection that deadlocks until the 5s tx timeout;
+   now every query goes through the passed client. Verified: server
+   tests (10 single returns of a 2,775 line sum exactly, restock on/off,
+   replay + concurrent replay, race never over-returns, tenant / foreign
+   line / over-return / opening refusals), browser flow, DB reconcile
+   (counters = Σ events; restocked ⇔ one adjustment of equal delta).
 6. Payment methods + receivables, then overdue alert.
 7. Uncosted-sales review screen + dashboard warning.
 8. Near-duplicate detection.

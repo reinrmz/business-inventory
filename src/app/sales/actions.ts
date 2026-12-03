@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireBusinessContext } from "@/lib/auth";
 import { recordSaleForBusiness, SaleError, type SaleRequest } from "@/lib/sales";
+import { returnSaleItems, ReturnError, type ReturnRequest } from "@/lib/returns";
 
 // Auth + cache wrapper; the atomic, oversell-blocking logic lives in
 // src/lib/sales.ts. Problems the user can fix come back as { error }
@@ -23,6 +24,25 @@ export async function recordSale(request: SaleRequest): Promise<{ error: string 
   revalidatePath("/inventory");
   revalidatePath("/");
   return { ok: true };
+}
+
+export async function returnSale(
+  request: ReturnRequest,
+): Promise<{ error: string } | { ok: true; units: number; amount: number }> {
+  const { businessId } = await requireBusinessContext();
+
+  let result;
+  try {
+    result = await returnSaleItems(businessId, request);
+  } catch (e) {
+    if (e instanceof ReturnError) return { error: e.message };
+    throw e;
+  }
+
+  revalidatePath("/sales");
+  revalidatePath("/inventory");
+  revalidatePath("/");
+  return { ok: true, units: result.units, amount: result.amount };
 }
 
 export async function updateSaleCustomer(saleId: number, customer: string | null) {

@@ -257,6 +257,24 @@ export function refundForReturn(params: {
   return entitlement(voidedQty + returnQty) - voidedAmount;
 }
 
+export type SaleStatus = "COMPLETED" | "PARTIALLY_RETURNED" | "CANCELLED";
+
+/** Derived from quantities, never stored: nothing returned = Completed,
+ * every unit returned = Cancelled, anything in between = Partially returned. */
+export function saleStatus(items: { qty: number; voidedQty: number }[]): SaleStatus {
+  const sold = items.reduce((s, i) => s + i.qty, 0);
+  const returned = items.reduce((s, i) => s + i.voidedQty, 0);
+  if (returned === 0) return "COMPLETED";
+  if (returned >= sold) return "CANCELLED";
+  return "PARTIALLY_RETURNED";
+}
+
+export const SALE_STATUS_LABEL: Record<SaleStatus, string> = {
+  COMPLETED: "Completed",
+  PARTIALLY_RETURNED: "Partially returned",
+  CANCELLED: "Cancelled",
+};
+
 /** Fields a sale line carries for revenue/profit. New columns are optional
  * so this also works on rows from before they existed (treated as 0/null). */
 export type SaleLineForReporting = {

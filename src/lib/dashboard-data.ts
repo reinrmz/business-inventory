@@ -77,7 +77,8 @@ export function summarizeSaleLines(lines: SaleLineForReporting[]): SaleLineSumma
 }
 
 // One calendar day ("YYYY-MM-DD", business timezone) or week (its Sunday).
-export type TrendPoint = { label: string; day: string; revenue: number };
+// revenue = sales - returns for the period, so it can be negative.
+export type TrendPoint = { label: string; day: string; revenue: number; sales: number; returns: number };
 // Shared scope filter: productId narrows to one product, attributeValueId
 // narrows to variants carrying that attribute value (e.g. "50 ML") across
 // whichever product(s) have it - the two compose with AND when both are set.
@@ -94,6 +95,10 @@ function saleItemScopeWhere(productId?: number, attributeValueId?: number) {
 }
 
 // Daily (last 30 days) or weekly (last 12 weeks) revenue trend, bucketed by
+// period of activity: a sale counts on its sale date (original line total),
+// a return counts NEGATIVE on the date it happened (CLAUDE.md section 11,
+// decision 3) - so a return never silently rewrites an earlier period.
+// Bucketed by
 // CALENDAR day/week in the business timezone (CLAUDE.md section 11,
 // decision 6) - not server-local midnights stepped by fixed 24h, which
 // mis-bucketed sales on Vercel (UTC) and across DST. SQLite has no clean
@@ -114,32 +119,49 @@ export async function getSalesTrend(
   const lastBucket = bucketOf(today);
   const firstBucket = addDays(lastBucket, -(bucketCount - 1) * stepDays);
 
-  const items = await prisma.saleItem.findMany({
-    where: {
-      businessId,
-      sale: { soldAt: { gte: startOfDayInZone(firstBucket, timeZone) } },
-      ...saleItemScopeWhere(productId, attributeValueId),
-    },
-    select: { lineTotal: true, sale: { select: { soldAt: true } } },
-  });
+  const rangeStart = startOfDayInZone(firstBucket, timeZone);
+  // The two date ranges are queried independently: a return inside the
+  // window may belong to a sale from before it, and vice versa.
+  const [items, voids] = await Promise.all([
+    prisma.saleItem.findMany({
+      where: {
+        businessId,
+        sale: { soldAt: { gte: rangeStart } },
+        ...saleItemScopeWhere(productId, attributeValueId),
+      },
+      select: { lineTotal: true, sale: { select: { soldAt: true } } },
+    }),
+    prisma.saleItemVoid.findMany({
+      where: {
+        businessId,
+        createdAt: { gte: rangeStart },
+        ...(productId || attributeValueId ? { saleItem: saleItemScopeWhere(productId, attributeValueId) } : {}),
+      },
+      select: { amount: true, createdAt: true },
+    }),
+  ]);
 
-  const buckets = new Map<string, number>();
+  const buckets = new Map<string, { sales: number; returns: number }>();
   for (let i = 0; i < bucketCount; i++) {
-    buckets.set(addDays(firstBucket, i * stepDays), 0);
+    buckets.set(addDays(firstBucket, i * stepDays), { sales: 0, returns: 0 });
   }
 
   for (const item of items) {
-    const key = bucketOf(calendarDateInZone(item.sale.soldAt, timeZone));
-    if (buckets.has(key)) {
-      buckets.set(key, (buckets.get(key) ?? 0) + item.lineTotal);
-    }
+    const bucket = buckets.get(bucketOf(calendarDateInZone(item.sale.soldAt, timeZone)));
+    if (bucket) bucket.sales += item.lineTotal;
+  }
+  for (const v of voids) {
+    const bucket = buckets.get(bucketOf(calendarDateInZone(v.createdAt, timeZone)));
+    if (bucket) bucket.returns += v.amount;
   }
 
   // Map preserves insertion order, which is already oldest -> newest.
-  const points: TrendPoint[] = [...buckets.entries()].map(([day, revenue]) => ({
+  const points: TrendPoint[] = [...buckets.entries()].map(([day, { sales, returns }]) => ({
     label: formatYmdShort(day),
     day,
-    revenue,
+    revenue: sales - returns,
+    sales,
+    returns,
   }));
 
   return points;
@@ -154,22 +176,27 @@ export async function getTopProducts(
 ) {
   const items = await prisma.saleItem.findMany({
     where: { businessId, ...saleItemScopeWhere(productId, attributeValueId) },
-    select: { lineTotal: true, qty: true, variant: { select: { product: { select: { id: true, name: true } } } } },
+    select: {
+      ...REPORTING_LINE_SELECT,
+      variant: { select: { product: { select: { id: true, name: true } } } },
+    },
   });
 
+  // Current figures: revenue after returns, units the customers kept.
   // Grouped by product ID, not name: two distinct products can share a
   // display name, and must not merge into one row.
   const byProduct = new Map<number, { productName: string; revenue: number; qty: number }>();
   for (const item of items) {
     const { id, name } = item.variant.product;
     const entry = byProduct.get(id) ?? { productName: name, revenue: 0, qty: 0 };
-    entry.revenue += item.lineTotal;
-    entry.qty += item.qty;
+    entry.revenue += lineCurrentRevenue(item);
+    entry.qty += lineRetainedQty(item);
     byProduct.set(id, entry);
   }
 
   const sorted: ProductRevenue[] = [...byProduct.entries()]
     .map(([productId, v]) => ({ productId, ...v }))
+    .filter((p) => p.revenue > 0 || p.qty > 0) // fully returned = not a top seller
     .sort((a, b) => b.revenue - a.revenue);
 
   return sorted.slice(0, limit);
@@ -181,7 +208,7 @@ export async function getCategoryBreakdown(businessId: number, productId?: numbe
   const items = await prisma.saleItem.findMany({
     where: { businessId, ...saleItemScopeWhere(productId, attributeValueId) },
     select: {
-      lineTotal: true,
+      ...REPORTING_LINE_SELECT,
       variant: { select: { product: { select: { category: { select: { id: true, name: true } } } } } },
     },
   });
@@ -190,12 +217,13 @@ export async function getCategoryBreakdown(businessId: number, productId?: numbe
   for (const item of items) {
     const { id, name } = item.variant.product.category;
     const entry = byCategory.get(id) ?? { categoryName: name, revenue: 0 };
-    entry.revenue += item.lineTotal;
+    entry.revenue += lineCurrentRevenue(item);
     byCategory.set(id, entry);
   }
 
   const sorted: CategoryRevenue[] = [...byCategory.entries()]
     .map(([categoryId, v]) => ({ categoryId, ...v }))
+    .filter((c) => c.revenue > 0)
     .sort((a, b) => b.revenue - a.revenue);
 
   return sorted;
@@ -298,21 +326,25 @@ export async function getExpiringVariants(
     .sort((a, b) => a.daysUntil - b.daysUntil);
 }
 
-// Unfiltered: average sale total. Filtered by product/variant: no single
-// "order total" concept applies to one item within a multi-item sale, so this
-// falls back to average line value (lineTotal) for that scope instead.
+// Unfiltered: average current sale value (after returns). Filtered by
+// product/variant: no single "order total" concept applies to one item
+// within a multi-item sale, so this falls back to average current line
+// value for that scope instead. Fully cancelled sales/lines are left out -
+// they aren't orders any more, and would drag the average toward 0.
 export async function getAverageOrderValue(businessId: number, productId?: number, attributeValueId?: number) {
+  const items = await prisma.saleItem.findMany({
+    where: { businessId, ...saleItemScopeWhere(productId, attributeValueId) },
+    select: { ...REPORTING_LINE_SELECT, saleId: true },
+  });
+  const kept = items.filter((i) => lineRetainedQty(i) > 0);
   if (productId || attributeValueId) {
-    const items = await prisma.saleItem.findMany({
-      where: { businessId, ...saleItemScopeWhere(productId, attributeValueId) },
-      select: { lineTotal: true },
-    });
-    if (items.length === 0) return 0;
-    return Math.round(items.reduce((sum, i) => sum + i.lineTotal, 0) / items.length);
+    if (kept.length === 0) return 0;
+    return Math.round(kept.reduce((sum, i) => sum + lineCurrentRevenue(i), 0) / kept.length);
   }
-  const sales = await prisma.sale.findMany({ where: { businessId }, select: { totalAmount: true } });
-  if (sales.length === 0) return 0;
-  return Math.round(sales.reduce((sum, s) => sum + s.totalAmount, 0) / sales.length);
+  const bySale = new Map<number, number>();
+  for (const i of kept) bySale.set(i.saleId, (bySale.get(i.saleId) ?? 0) + lineCurrentRevenue(i));
+  if (bySale.size === 0) return 0;
+  return Math.round([...bySale.values()].reduce((a, b) => a + b, 0) / bySale.size);
 }
 
 export type ProductMargin = {

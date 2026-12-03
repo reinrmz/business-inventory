@@ -2,7 +2,8 @@
 
 import { useState, useMemo, useId } from "react";
 
-type TrendPoint = { label: string; revenue: number };
+// revenue = sales - returns in the period; negative when returns win.
+type TrendPoint = { label: string; revenue: number; sales?: number; returns?: number };
 
 const WIDTH = 640;
 const HEIGHT = 220;
@@ -11,10 +12,20 @@ const PAD_RIGHT = 12;
 const PAD_TOP = 16;
 const PAD_BOTTOM = 28;
 
-function niceMax(value: number) {
-  if (value <= 0) return 100;
-  const magnitude = Math.pow(10, Math.floor(Math.log10(value)));
-  const normalized = value / magnitude;
+// Axis tick label: "₱300", "₱1.5K", "-₱200".
+function formatTick(value: number, currencySymbol: string) {
+  const sign = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  const body =
+    abs >= 1000 ? `${(abs / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })}K` : Math.round(abs).toString();
+  return `${sign}${currencySymbol}${body}`;
+}
+
+// Rounds a raw tick interval up to 1, 2 or 5 x a power of ten.
+function niceStep(raw: number) {
+  if (raw <= 0) return 25;
+  const magnitude = Math.pow(10, Math.floor(Math.log10(raw)));
+  const normalized = raw / magnitude;
   const step = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
   return step * magnitude;
 }
@@ -34,25 +45,38 @@ export function SalesTrendChart({
 
   const points = granularity === "daily" ? daily : weekly;
 
-  const { path, areaPath, coords, maxValue } = useMemo(() => {
-    const max = niceMax(Math.max(...points.map((p) => p.revenue), 1));
+  const { path, areaPath, coords, ticks, zeroY, minValue } = useMemo(() => {
+    // Returns can push a period below zero, so the scale spans
+    // [min(0, lowest), highest] with a visible zero baseline.
+    // Ticks sit on a round step that always includes 0.
+    const highest = Math.max(...points.map((p) => p.revenue), 1);
+    const lowest = Math.min(...points.map((p) => p.revenue), 0);
+    const step = niceStep((highest - lowest) / 4);
+    const min = Math.floor(lowest / step) * step;
+    const max = Math.ceil(highest / step) * step;
     const plotW = WIDTH - PAD_LEFT - PAD_RIGHT;
     const plotH = HEIGHT - PAD_TOP - PAD_BOTTOM;
     const stepX = points.length > 1 ? plotW / (points.length - 1) : 0;
+    const yOf = (v: number) => PAD_TOP + plotH - ((v - min) / (max - min)) * plotH;
 
     const coords = points.map((p, i) => ({
       x: PAD_LEFT + stepX * i,
-      y: PAD_TOP + plotH - (p.revenue / max) * plotH,
+      y: yOf(p.revenue),
       ...p,
     }));
 
+    const zeroY = yOf(0);
     const path = coords.map((c, i) => `${i === 0 ? "M" : "L"}${c.x},${c.y}`).join(" ");
     const areaPath =
       coords.length > 0
-        ? `${path} L${coords[coords.length - 1].x},${PAD_TOP + plotH} L${coords[0].x},${PAD_TOP + plotH} Z`
+        ? `${path} L${coords[coords.length - 1].x},${zeroY} L${coords[0].x},${zeroY} Z`
         : "";
+    const ticks: { value: number; y: number }[] = [];
+    for (let value = min; value <= max + step / 2; value += step) {
+      ticks.push({ value, y: yOf(value) });
+    }
 
-    return { path, areaPath, coords, maxValue: max };
+    return { path, areaPath, coords, ticks, zeroY, minValue: min };
   }, [points]);
 
   const hovered = hoverIndex !== null ? coords[hoverIndex] : null;
@@ -95,10 +119,9 @@ export function SalesTrendChart({
         </defs>
 
         {/* gridlines */}
-        {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-          const y = PAD_TOP + (HEIGHT - PAD_TOP - PAD_BOTTOM) * (1 - t);
+        {ticks.map(({ value, y }) => {
           return (
-            <g key={t}>
+            <g key={value}>
               <line
                 x1={PAD_LEFT}
                 x2={WIDTH - PAD_RIGHT}
@@ -115,13 +138,16 @@ export function SalesTrendChart({
                 className="fill-ink-muted"
                 fontSize={10}
               >
-                {currencySymbol}
-                {Math.round((maxValue * t) / 1000)}
-                {maxValue * t >= 1000 ? "K" : ""}
+                {formatTick(value, currencySymbol)}
               </text>
             </g>
           );
         })}
+
+        {/* zero baseline, emphasized only when the scale goes negative */}
+        {minValue < 0 && (
+          <line x1={PAD_LEFT} x2={WIDTH - PAD_RIGHT} y1={zeroY} y2={zeroY} stroke="var(--chart-axis)" strokeWidth={1} />
+        )}
 
         {areaPath && <path d={areaPath} fill={`url(#${gradientId})`} />}
         {path && <path d={path} fill="none" stroke="var(--chart-1)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />}
@@ -178,9 +204,17 @@ export function SalesTrendChart({
           <span className="h-2 w-2 rounded-full" style={{ background: "var(--chart-1)" }} />
           <span className="font-medium">{hovered.label}</span>
           <span className="tnum text-ink-muted">
+            {hovered.revenue < 0 ? "-" : ""}
             {currencySymbol}
-            {hovered.revenue.toLocaleString()}
+            {Math.abs(hovered.revenue).toLocaleString()}
           </span>
+          {(hovered.returns ?? 0) > 0 && (
+            <span className="tnum text-xs text-ink-muted">
+              ({currencySymbol}
+              {(hovered.sales ?? 0).toLocaleString()} sales − {currencySymbol}
+              {(hovered.returns ?? 0).toLocaleString()} returns)
+            </span>
+          )}
         </div>
       )}
       {!hovered && (
