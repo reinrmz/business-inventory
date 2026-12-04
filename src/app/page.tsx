@@ -142,7 +142,7 @@ export default async function DashboardPage({
       </div>
 
       <div className="sticky top-0 z-10 -mx-6 border-b border-border bg-bg/95 px-6 py-3 shadow-sm backdrop-blur">
-        <div className="mx-auto flex max-w-5xl flex-col gap-3">
+        <div className="mx-auto flex max-w-6xl flex-col gap-3">
           <div className="flex flex-wrap items-center justify-end gap-2">
             <span className="text-xs font-medium uppercase tracking-wide text-ink-muted">Filter by</span>
             <ProductFilter products={allProducts} attributeValues={attributeValueOptions} />

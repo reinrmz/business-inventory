@@ -2,8 +2,8 @@ import Link from "next/link";
 import { requireBusinessContext } from "@/lib/auth";
 import { getSettings } from "@/lib/settings";
 import { currencySymbolFor } from "@/lib/currency";
-import { getPendingCostLines, getReviewedCostLines } from "@/lib/cost-review";
-import { formatDateTimeInZone } from "@/lib/timezone";
+import { countReviewedCostLines, getPendingCostLines, getReviewedCostLines } from "@/lib/cost-review";
+import { formatDateInZone, formatTimeInZone } from "@/lib/timezone";
 import { CostReviewTable } from "./cost-review-table";
 
 export const dynamic = "force-dynamic";
@@ -12,14 +12,16 @@ export default async function CostReviewPage() {
   const { businessId } = await requireBusinessContext();
   const settings = await getSettings(businessId);
   const cur = currencySymbolFor(settings.currency);
-  const [pending, reviewed] = await Promise.all([
+  const [pending, reviewed, reviewedTotal] = await Promise.all([
     getPendingCostLines(businessId),
     getReviewedCostLines(businessId),
+    countReviewedCostLines(businessId),
   ]);
 
   const toRow = (l: (typeof pending)[number]) => ({
     ...l,
-    soldAtLabel: formatDateTimeInZone(l.soldAt, settings.timezone),
+    soldDateLabel: formatDateInZone(l.soldAt, settings.timezone),
+    soldTimeLabel: formatTimeInZone(l.soldAt, settings.timezone),
     soldAt: undefined,
     costReviewedAt: undefined,
   });
@@ -41,6 +43,7 @@ export default async function CostReviewPage() {
       <CostReviewTable
         pending={pending.map(toRow)}
         reviewed={reviewed.map(toRow)}
+        reviewedTotal={reviewedTotal}
         currencySymbol={cur}
       />
     </div>

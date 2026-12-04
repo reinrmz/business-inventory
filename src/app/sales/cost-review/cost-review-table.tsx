@@ -2,13 +2,14 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { reviewCosts, undoReview } from "./actions";
+import { reviewCosts, undoReviews } from "./actions";
 import type { CostReviewRequest } from "@/lib/cost-review";
 
 type Row = {
   saleItemId: number;
   saleId: number;
-  soldAtLabel: string;
+  soldDateLabel: string;
+  soldTimeLabel: string;
   customer: string | null;
   isOpeningBalance: boolean;
   label: string;
@@ -25,16 +26,22 @@ const CHECKBOX = "accent-[var(--accent)]";
 export function CostReviewTable({
   pending,
   reviewed,
+  reviewedTotal,
   currencySymbol,
 }: {
   pending: Row[];
   reviewed: Row[];
+  /** every reviewed line, not just the ones listed */
+  reviewedTotal: number;
   currencySymbol: string;
 }) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [costs, setCosts] = useState<Record<number, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Lines the last review action changed, so the notice can offer Undo.
+  const [undoIds, setUndoIds] = useState<number[] | null>(null);
+  const [confirmUndoAll, setConfirmUndoAll] = useState(false);
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
   const money = (n: number) => `${currencySymbol}${n.toLocaleString()}`;
@@ -43,9 +50,15 @@ export function CostReviewTable({
   const selectedRows = pending.filter((r) => selected.has(r.saleItemId));
   const allSelected = pending.length > 0 && selectedRows.length === pending.length;
 
-  function run(fn: () => Promise<{ error: string } | { ok: true; count: number }>, done: string) {
+  function run(
+    fn: () => Promise<{ error: string } | { ok: true; count: number }>,
+    done: string,
+    undoable: number[] | null = null,
+  ) {
     setError(null);
     setNotice(null);
+    setUndoIds(null);
+    setConfirmUndoAll(false);
     startTransition(async () => {
       try {
         const result = await fn();
@@ -55,6 +68,7 @@ export function CostReviewTable({
         }
         setSelected(new Set());
         setNotice(done.replace("{n}", String(result.count)));
+        setUndoIds(undoable);
         router.refresh();
       } catch {
         setError("Something went wrong. Please try again.");
@@ -63,7 +77,12 @@ export function CostReviewTable({
   }
 
   function review(request: CostReviewRequest, done: string) {
-    run(() => reviewCosts(request), done);
+    const ids = request.action === "COST" ? request.items.map((i) => i.saleItemId) : request.saleItemIds;
+    run(() => reviewCosts(request), done, ids);
+  }
+
+  function undo(ids: number[] | "ALL", done: string) {
+    run(() => undoReviews(ids), done);
   }
 
   function saveCost(row: Row) {
@@ -94,8 +113,18 @@ export function CostReviewTable({
         </p>
       )}
       {notice && (
-        <p role="status" className="rounded-lg bg-accent-soft px-3 py-2 text-sm text-accent">
+        <p role="status" className="flex flex-wrap items-center gap-3 rounded-lg bg-accent-soft px-3 py-2 text-sm text-accent">
           {notice}
+          {undoIds && (
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={() => undo(undoIds, "Undone - {n} line(s) moved back to review.")}
+              className="rounded-md border border-accent/40 px-2 py-0.5 text-xs font-medium hover:bg-accent/10 disabled:opacity-50"
+            >
+              Undo
+            </button>
+          )}
         </p>
       )}
 
@@ -165,7 +194,7 @@ export function CostReviewTable({
 
         {pending.length === 0 ? (
           <p className="px-5 py-10 text-center text-sm text-ink-muted">
-            Every sale has a cost - profit includes all of them.
+            Nothing left to review.
           </p>
         ) : (
           <div className="overflow-x-auto">
@@ -204,9 +233,9 @@ export function CostReviewTable({
                       />
                     </td>
                     <td className="px-3 py-3 text-ink-muted">
-                      <span className="block whitespace-nowrap">{r.soldAtLabel}</span>
+                      <span className="block whitespace-nowrap">{r.soldDateLabel}</span>
                       <span className="block text-xs">
-                        #{r.saleId}
+                        <span className="whitespace-nowrap">{r.soldTimeLabel}</span> · #{r.saleId}
                         {r.isOpeningBalance ? " · Opening balance" : r.customer ? ` · ${r.customer}` : ""}
                       </span>
                     </td>
@@ -236,8 +265,8 @@ export function CostReviewTable({
                         )}
                       </div>
                     </td>
-                    <td className="px-3 py-3">
-                      <div className="flex flex-wrap items-center justify-end gap-3 whitespace-nowrap">
+                    <td className="py-3 pl-3 pr-5">
+                      <div className="flex items-center justify-end gap-3 whitespace-nowrap">
                         <button
                           type="button"
                           disabled={isPending || (costs[r.saleItemId] ?? "").trim() === ""}
@@ -278,13 +307,46 @@ export function CostReviewTable({
 
       {reviewed.length > 0 && (
         <section className="overflow-hidden rounded-xl border border-border bg-surface">
-          <h2 className="border-b border-border px-5 py-4 font-display text-lg font-bold">Recently reviewed</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+            <h2 className="font-display text-lg font-bold">
+              Recently reviewed <span className="font-normal text-ink-muted">({reviewedTotal})</span>
+            </h2>
+            {confirmUndoAll ? (
+              <div className="flex flex-wrap items-center gap-3 text-sm">
+                <span className="text-ink-muted">Move all {reviewedTotal} back to review?</span>
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() => undo("ALL", "Undone - {n} line(s) moved back to review.")}
+                  className="rounded-lg bg-danger px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                >
+                  Yes, undo all
+                </button>
+                <button type="button" className={LINK} onClick={() => setConfirmUndoAll(false)}>
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => setConfirmUndoAll(true)}
+                className="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+              >
+                Undo all ({reviewedTotal})
+              </button>
+            )}
+          </div>
           <table className="w-full text-sm">
             <tbody>
               {reviewed.map((r) => (
                 <tr key={r.saleItemId} className="border-b border-border last:border-0">
-                  <td className="px-5 py-2 text-ink-muted">
-                    {r.soldAtLabel} · #{r.saleId}
+                  <td className="whitespace-nowrap px-5 py-2 text-ink-muted">
+                    {r.soldDateLabel}
+                    <span className="text-xs">
+                      {" "}
+                      · {r.soldTimeLabel} · #{r.saleId}
+                    </span>
                   </td>
                   <td className="px-5 py-2">{r.label}</td>
                   <td className="tnum px-5 py-2">
@@ -299,7 +361,7 @@ export function CostReviewTable({
                       type="button"
                       disabled={isPending}
                       className={LINK}
-                      onClick={() => run(() => undoReview(r.saleItemId), "Moved back to review.")}
+                      onClick={() => undo([r.saleItemId], "Moved back to review.")}
                     >
                       Undo
                     </button>

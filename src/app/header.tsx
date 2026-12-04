@@ -31,7 +31,7 @@ export async function Header() {
 
   return (
     <header className="border-b border-border bg-surface">
-      <nav className="mx-auto flex max-w-5xl items-center gap-8 px-6 py-4">
+      <nav className="mx-auto flex max-w-6xl items-center gap-8 px-6 py-4">
         <BrandLink userId={user?.id ?? null} />
         {user && (
           <div className="flex flex-1 gap-6 text-sm font-medium">

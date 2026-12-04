@@ -10,7 +10,7 @@ import { getSettings } from "@/lib/settings";
 import { getReceivables, parsePaymentFilter } from "@/lib/payments";
 import { PaymentFilter } from "./payment-filter";
 import { MarkPaid } from "./mark-paid";
-import { dayRangeFilter, formatDateTimeInZone } from "@/lib/timezone";
+import { dayRangeFilter, formatDateInZone, formatTimeInZone } from "@/lib/timezone";
 import {
   describeDiscount,
   lineCurrentRevenue,
@@ -137,138 +137,143 @@ export default async function SalesPage({
             <ExportButton />
           </div>
         </div>
-        <table className="w-full text-sm">
-          <thead className="border-b border-border bg-surface-alt text-left text-xs font-semibold uppercase tracking-wide text-accent">
-            <tr>
-              <th className="px-5 py-3">Date</th>
-              <th className="px-5 py-3">Customer</th>
-              <th className="px-5 py-3">Items</th>
-              <th className="px-5 py-3">Total</th>
-              <th className="px-5 py-3">Returned</th>
-              <th className="px-5 py-3">Net</th>
-              <th className="px-5 py-3">Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sales.map((s) => (
-              <tr key={s.id} className="border-b border-border last:border-0 even:bg-surface-alt">
-                <td className="px-5 py-3 text-ink-muted">{formatDateTimeInZone(s.soldAt, timeZone)}</td>
-                <td className="px-5 py-3">
-                  <CustomerCell saleId={s.id} customer={s.customer} />
-                </td>
-                <td className="px-5 py-3 text-ink-muted">
-                  {s.items
-                    .map((i) => {
-                      const off = describeDiscount(i.lineDiscountType, i.lineDiscountInput, cur);
-                      const notes = [off && `−${off}`, i.voidedQty > 0 && `${i.voidedQty} returned`].filter(Boolean);
-                      return `${i.qty}× ${i.variant.product.name}${notes.length ? ` (${notes.join(", ")})` : ""}`;
-                    })
-                    .join(", ")}
-                </td>
-                <td className="tnum px-5 py-3 font-medium">
-                  {cur}{s.totalAmount.toLocaleString()}
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="border-b border-border bg-surface-alt text-left text-xs font-semibold uppercase tracking-wide text-accent">
+              <tr>
+                <th className="px-4 py-3">Date</th>
+                <th className="px-4 py-3">Customer</th>
+                <th className="px-4 py-3">Items</th>
+                <th className="px-4 py-3 text-right">Total</th>
+                <th className="px-4 py-3 text-right">Returned</th>
+                <th className="px-4 py-3 text-right">Net</th>
+                <th className="py-3 pl-4 pr-6">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sales.map((s) => (
+                <tr key={s.id} className="border-b border-border last:border-0 even:bg-surface-alt">
+                  <td className="whitespace-nowrap px-4 py-3 text-ink-muted">
+                    {formatDateInZone(s.soldAt, timeZone)}
+                    <span className="block text-xs">{formatTimeInZone(s.soldAt, timeZone)}</span>
+                  </td>
+                  <td className="px-4 py-3">
+                    <CustomerCell saleId={s.id} customer={s.customer} />
+                  </td>
+                  <td className="min-w-48 px-4 py-3 text-ink-muted">
+                    {s.items
+                      .map((i) => {
+                        const off = describeDiscount(i.lineDiscountType, i.lineDiscountInput, cur);
+                        const notes = [off && `−${off}`, i.voidedQty > 0 && `${i.voidedQty} returned`].filter(Boolean);
+                        return `${i.qty}× ${i.variant.product.name}${notes.length ? ` (${notes.join(", ")})` : ""}`;
+                      })
+                      .join(", ")}
+                  </td>
+                  <td className="tnum whitespace-nowrap px-4 py-3 text-right font-medium">
+                    {cur}{s.totalAmount.toLocaleString()}
+                    {(() => {
+                      const discount = saleGrossTotal(s.items) - s.totalAmount;
+                      if (discount <= 0) return null;
+                      const saleOff = describeDiscount(s.discountType, s.discountInput, cur);
+                      return (
+                        <span className="block whitespace-nowrap text-xs font-normal text-ink-muted">
+                          −{cur}{discount.toLocaleString()} discount
+                          {saleOff && <span className="block">{saleOff} off whole sale</span>}
+                        </span>
+                      );
+                    })()}
+                  </td>
                   {(() => {
-                    const discount = saleGrossTotal(s.items) - s.totalAmount;
-                    if (discount <= 0) return null;
-                    const saleOff = describeDiscount(s.discountType, s.discountInput, cur);
+                    const returned = s.items.reduce((sum, i) => sum + i.voidedAmount, 0);
+                    const net = s.items.reduce((sum, i) => sum + lineCurrentRevenue(i), 0);
+                    const status = saleStatus(s.items);
                     return (
-                      <span className="block whitespace-nowrap text-xs font-normal text-ink-muted">
-                        −{cur}{discount.toLocaleString()} discount
-                        {saleOff && <span className="block">{saleOff} off whole sale</span>}
-                      </span>
+                      <>
+                        <td className="tnum whitespace-nowrap px-4 py-3 text-right text-ink-muted">
+                          {returned > 0 ? `−${cur}${returned.toLocaleString()}` : "—"}
+                        </td>
+                        <td className="tnum whitespace-nowrap px-4 py-3 text-right font-medium">
+                          {cur}
+                          {net.toLocaleString()}
+                        </td>
+                        <td className="whitespace-nowrap py-3 pl-4 pr-6">
+                          <span
+                            className={`block whitespace-nowrap text-xs font-medium ${
+                              status === "CANCELLED"
+                                ? "text-danger"
+                                : status === "PARTIALLY_RETURNED"
+                                  ? "text-gold"
+                                  : "text-ink-muted"
+                            }`}
+                          >
+                            {SALE_STATUS_LABEL[status]}
+                          </span>
+                          {(() => {
+                            const owed = receivableById.get(s.id);
+                            if (s.paidAt !== null) {
+                              return (
+                                <span className="block whitespace-nowrap text-xs text-ink-muted">
+                                  Paid{s.paymentMethod ? ` · ${s.paymentMethod.name}` : ""}
+                                </span>
+                              );
+                            }
+                            if (!owed) {
+                              return <span className="block text-xs text-ink-muted">Unpaid · nothing owed</span>;
+                            }
+                            return (
+                              <>
+                                <span
+                                  className={`block whitespace-nowrap text-xs font-medium ${owed.overdue ? "text-danger" : "text-gold"}`}
+                                >
+                                  {owed.overdue ? "Overdue" : "Unpaid"} · {cur}
+                                  {owed.outstanding.toLocaleString()}
+                                  {owed.overdue && ` · ${owed.ageDays}d`}
+                                </span>
+                                <MarkPaid saleId={s.id} methods={activeMethods} />
+                              </>
+                            );
+                          })()}
+                          {s.isOpeningBalance ? (
+                            <span className="block text-xs text-ink-muted">Opening balance</span>
+                          ) : (
+                            <ReturnDialog
+                              saleId={s.id}
+                              paid={s.paidAt !== null}
+                              currencySymbol={cur}
+                              lines={s.items.map((i) => ({
+                                id: i.id,
+                                label: `${i.variant.product.name} (${i.variant.attributes
+                                  .map((a) => a.attributeValue.value)
+                                  .join(" · ")})`,
+                                qty: i.qty,
+                                voidedQty: i.voidedQty,
+                                voidedAmount: i.voidedAmount,
+                                lineTotal: i.lineTotal,
+                              }))}
+                            />
+                          )}
+                        </td>
+                      </>
                     );
                   })()}
-                </td>
-                {(() => {
-                  const returned = s.items.reduce((sum, i) => sum + i.voidedAmount, 0);
-                  const net = s.items.reduce((sum, i) => sum + lineCurrentRevenue(i), 0);
-                  const status = saleStatus(s.items);
-                  return (
-                    <>
-                      <td className="tnum px-5 py-3 text-ink-muted">
-                        {returned > 0 ? `−${cur}${returned.toLocaleString()}` : "—"}
-                      </td>
-                      <td className="tnum px-5 py-3 font-medium">
-                        {cur}
-                        {net.toLocaleString()}
-                      </td>
-                      <td className="px-5 py-3">
-                        <span
-                          className={`block whitespace-nowrap text-xs font-medium ${
-                            status === "CANCELLED"
-                              ? "text-danger"
-                              : status === "PARTIALLY_RETURNED"
-                                ? "text-gold"
-                                : "text-ink-muted"
-                          }`}
-                        >
-                          {SALE_STATUS_LABEL[status]}
-                        </span>
-                        {(() => {
-                          const owed = receivableById.get(s.id);
-                          if (s.paidAt !== null) {
-                            return (
-                              <span className="block whitespace-nowrap text-xs text-ink-muted">
-                                Paid{s.paymentMethod ? ` · ${s.paymentMethod.name}` : ""}
-                              </span>
-                            );
-                          }
-                          if (!owed) {
-                            return <span className="block text-xs text-ink-muted">Unpaid · nothing owed</span>;
-                          }
-                          return (
-                            <>
-                              <span
-                                className={`block whitespace-nowrap text-xs font-medium ${owed.overdue ? "text-danger" : "text-gold"}`}
-                              >
-                                {owed.overdue ? "Overdue" : "Unpaid"} · {cur}
-                                {owed.outstanding.toLocaleString()}
-                                {owed.overdue && ` · ${owed.ageDays}d`}
-                              </span>
-                              <MarkPaid saleId={s.id} methods={activeMethods} />
-                            </>
-                          );
-                        })()}
-                        {s.isOpeningBalance ? (
-                          <span className="block text-xs text-ink-muted">Opening balance</span>
-                        ) : (
-                          <ReturnDialog
-                            saleId={s.id}
-                            paid={s.paidAt !== null}
-                            currencySymbol={cur}
-                            lines={s.items.map((i) => ({
-                              id: i.id,
-                              label: `${i.variant.product.name} (${i.variant.attributes
-                                .map((a) => a.attributeValue.value)
-                                .join(" · ")})`,
-                              qty: i.qty,
-                              voidedQty: i.voidedQty,
-                              voidedAmount: i.voidedAmount,
-                              lineTotal: i.lineTotal,
-                            }))}
-                          />
-                        )}
-                      </td>
-                    </>
-                  );
-                })()}
-              </tr>
-            ))}
-            {sales.length === 0 && (
-              <tr>
-                <td colSpan={7} className="px-5 py-10 text-center text-ink-muted">
-                  {payment
-                    ? payment === "overdue"
-                      ? "No overdue receivables."
-                      : "No unpaid sales."
-                    : from || to
-                      ? "No sales in this date range."
-                      : "No sales yet."}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+                </tr>
+              ))}
+              {sales.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="px-4 py-10 text-center text-ink-muted">
+                    {payment
+                      ? payment === "overdue"
+                        ? "No overdue receivables."
+                        : "No unpaid sales."
+                      : from || to
+                        ? "No sales in this date range."
+                        : "No sales yet."}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
         <Pagination page={page} pageCount={pageCount} basePath="/sales" searchParams={{ from, to, payment }} />
       </section>
     </div>

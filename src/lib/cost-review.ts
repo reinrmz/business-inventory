@@ -4,6 +4,7 @@
 // the Excel opening balance). The sale-time snapshot `unitCost` is NEVER
 // written here - review fills `reviewedUnitCost` / `costExcluded` and stamps
 // `costReviewedAt`, so "edits never rewrite the past" still holds.
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "./prisma";
 import { lineCurrentRevenue, lineNeedsCostReview, lineRetainedQty } from "./sale-math";
 
@@ -14,6 +15,11 @@ export const MAX_UNIT_COST = 100_000_000;
 
 // A line is still pending only while nobody has decided anything about it.
 const PENDING_WHERE = { unitCost: null, reviewedUnitCost: null, costExcluded: false } as const;
+// A line someone decided about (cost entered, zero confirmed, or excluded).
+const REVIEWED_WHERE = {
+  unitCost: null,
+  OR: [{ reviewedUnitCost: { not: null } }, { costExcluded: true }],
+} satisfies Prisma.SaleItemWhereInput;
 
 const LINE_INCLUDE = {
   sale: { select: { id: true, soldAt: true, customer: true, isOpeningBalance: true } },
@@ -78,15 +84,13 @@ export async function getPendingCostLines(businessId: number): Promise<CostRevie
 
 /** Recently decided lines, so a mistake can be undone. */
 export async function getReviewedCostLines(businessId: number, take = 100): Promise<CostReviewLine[]> {
-  const rows = await fetchLines(
-    {
-      businessId,
-      unitCost: null,
-      OR: [{ reviewedUnitCost: { not: null } }, { costExcluded: true }],
-    },
-    take,
-  );
+  const rows = await fetchLines({ businessId, ...REVIEWED_WHERE }, take);
   return rows.map(toReviewLine);
+}
+
+/** How many lines have been reviewed in total (the list above is capped). */
+export function countReviewedCostLines(businessId: number): Promise<number> {
+  return prisma.saleItem.count({ where: { businessId, ...REVIEWED_WHERE } });
 }
 
 export type CostReviewRequest =
@@ -140,16 +144,33 @@ export async function reviewCostLines(businessId: number, request: CostReviewReq
   });
 }
 
-/** Puts a reviewed line back to pending. Never touches the sale-time cost. */
-export async function undoCostReview(businessId: number, saleItemId: number) {
-  const { count } = await prisma.saleItem.updateMany({
-    where: {
-      id: saleItemId,
-      businessId,
-      unitCost: null,
-      OR: [{ reviewedUnitCost: { not: null } }, { costExcluded: true }],
-    },
-    data: { reviewedUnitCost: null, costExcluded: false, costReviewedAt: null },
+const UNDO_DATA = { reviewedUnitCost: null, costExcluded: false, costReviewedAt: null } as const;
+
+/**
+ * Puts reviewed lines back to pending. Never touches the sale-time cost.
+ * A list of lines is all or nothing: every line must belong to this business
+ * and still be reviewed. "ALL" undoes every reviewed line of the business.
+ */
+export async function undoCostReviews(businessId: number, saleItemIds: number[] | "ALL"): Promise<number> {
+  if (saleItemIds === "ALL") {
+    const { count } = await prisma.saleItem.updateMany({ where: { businessId, ...REVIEWED_WHERE }, data: UNDO_DATA });
+    if (count === 0) throw new CostReviewError("There's nothing to undo. Reload the page.");
+    return count;
+  }
+  if (saleItemIds.length === 0) throw new CostReviewError("Select at least one line.");
+  if (new Set(saleItemIds).size !== saleItemIds.length) throw new CostReviewError("The same line was listed twice.");
+  if (saleItemIds.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
+    throw new CostReviewError("Invalid line. Reload the page and try again.");
+  }
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.saleItem.updateMany({
+      where: { id: { in: saleItemIds }, businessId, ...REVIEWED_WHERE },
+      data: UNDO_DATA,
+    });
+    // Throwing rolls the whole transaction back - nothing is half undone.
+    if (count !== saleItemIds.length) {
+      throw new CostReviewError("Some of these lines aren't reviewed any more. Reload the page and try again.");
+    }
+    return count;
   });
-  if (count === 0) throw new CostReviewError("That line isn't reviewed any more. Reload the page.");
 }

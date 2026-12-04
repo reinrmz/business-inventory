@@ -802,7 +802,7 @@ duplicate scan; currency change relabels past amounts without conversion
    revenue = collected + receivables.
 7. ~~Uncosted-sales review screen + dashboard warning.~~ done
    2026-12-03. `src/lib/cost-review.ts` (`getPendingCostLines`,
-   `getReviewedCostLines`, `reviewCostLines`, `undoCostReview`,
+   `getReviewedCostLines`, `reviewCostLines`, `undoCostReviews`,
    `CostReviewError`): pending = no sale-time cost, no reviewed cost, not
    excluded, retained units > 0 (same rule as the dashboard count).
    Review is all-or-nothing in one transaction: every line must be owned
@@ -812,7 +812,10 @@ duplicate scan; currency change relabels past amounts without conversion
    pending. Page `/sales/cost-review`: per-line cost entry with a "Use
    today's ₱X" fill-in (still needs Save), Zero, Exclude; bulk bar for
    selected lines (use today's cost / zero / exclude); "Recently
-   reviewed" list with Undo. Dashboard banner "N sale lines (₱X) have no
+   reviewed" list with Undo. Added 2026-12-04 after the client undid a
+   mistaken bulk Exclude line by line: the notice after any review
+   action has an Undo for exactly that set, and "Undo all (N)" (with a
+   confirm) undoes every reviewed line; a list undo is all-or-nothing. Dashboard banner "N sale lines (₱X) have no
    cost and are left out of profit — Review" (says "in this view" when
    product-filtered). Inventory "Missing cost" filter (`?cost=missing`).
    Verified: 25 server checks (tenant, mixed foreign ids reject all,

@@ -162,16 +162,14 @@ export function formatYmdShort(ymd: string): string {
   });
 }
 
-/** An instant shown as local date + time in the business timezone. */
-export function formatDateTimeInZone(instant: Date, tz: string): string {
-  return instant.toLocaleString("en-US", {
-    timeZone: tz,
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+/** "Nov 27, 2026" in the business timezone. */
+export function formatDateInZone(instant: Date, tz: string): string {
+  return instant.toLocaleDateString("en-US", { timeZone: tz, year: "numeric", month: "short", day: "numeric" });
+}
+
+/** "7:40 PM" in the business timezone. */
+export function formatTimeInZone(instant: Date, tz: string): string {
+  return instant.toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" });
 }
 
 /** "YYYY-MM-DD HH:MM" in the business timezone - sortable, for CSV. */

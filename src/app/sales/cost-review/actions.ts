@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireBusinessContext } from "@/lib/auth";
-import { CostReviewError, reviewCostLines, undoCostReview, type CostReviewRequest } from "@/lib/cost-review";
+import { CostReviewError, reviewCostLines, undoCostReviews, type CostReviewRequest } from "@/lib/cost-review";
 
 type Result = { error: string } | { ok: true; count: number };
 
@@ -23,12 +23,13 @@ export async function reviewCosts(request: CostReviewRequest): Promise<Result> {
   }
 }
 
-export async function undoReview(saleItemId: number): Promise<Result> {
+/** Puts reviewed lines back to review: a list of lines, or "ALL". */
+export async function undoReviews(saleItemIds: number[] | "ALL"): Promise<Result> {
   const { businessId } = await requireBusinessContext();
   try {
-    await undoCostReview(businessId, saleItemId);
+    const count = await undoCostReviews(businessId, saleItemIds);
     revalidate();
-    return { ok: true, count: 1 };
+    return { ok: true, count };
   } catch (e) {
     if (e instanceof CostReviewError) return { error: e.message };
     throw e;
